@@ -7,11 +7,32 @@ import { AuthRequest } from "../middlewares/auth.middleware";                   
 export async function register(req: Request, res: Response) {
   const { firstName, lastName, email, password } = req.body;               // datos que llegan
 
-  if (!firstName || !lastName || !email || !password) {                    // ¿falta algo?
+  if (
+    typeof firstName !== "string" ||
+    typeof lastName !== "string" ||
+    typeof email !== "string" ||
+    typeof password !== "string"
+  ) {
     return res.status(400).json({ error: "Faltan datos obligatorios" });
   }
 
-  const emailValido = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);            // ¿formato de email?
+  if (!firstName.trim() || !lastName.trim() || !email.trim() || !password) { // ¿falta algo?
+    return res.status(400).json({ error: "Faltan datos obligatorios" });
+  }
+
+  if (firstName.trim().length > 100) {
+    return res.status(400).json({ error: "El nombre puede tener hasta 100 caracteres" });
+  }
+
+  if (lastName.trim().length > 100) {
+    return res.status(400).json({ error: "El apellido puede tener hasta 100 caracteres" });
+  }
+
+  if (email.trim().length > 255) {
+    return res.status(400).json({ error: "El email puede tener hasta 255 caracteres" });
+  }
+
+  const emailValido = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());     // ¿formato de email?
   if (!emailValido) {
     return res.status(400).json({ error: "El email no es válido" });
   }
@@ -20,12 +41,24 @@ export async function register(req: Request, res: Response) {
     return res.status(400).json({ error: "La contraseña debe tener al menos 8 caracteres" });
   }
 
+  if (password.length > 72) {
+    return res.status(400).json({ error: "La contraseña puede tener hasta 72 caracteres" });
+  }
+
   try {
-    await registerUser({ firstName, lastName, email, password });          // crea el usuario
+    await registerUser({
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
+      email,
+      password,
+    });                                                                    // crea el usuario
     return res.status(201).json({                                          // mismo mensaje siempre
       message: "Registro recibido. Ya podés iniciar sesión.",
     });
-  } catch (error) {
+  } catch (error: any) {
+    if (error.code?.startsWith("22") || error.code?.startsWith("23")) {
+      return res.status(400).json({ error: "Revisá los datos ingresados" });
+    }
     console.error(error);                                                  // muestra el error en la terminal
     return res.status(500).json({ error: "Error interno del servidor" });
   }
@@ -36,7 +69,7 @@ export async function register(req: Request, res: Response) {
 export async function login(req: Request, res: Response) {
   const { email, password } = req.body;                                    // datos que llegan
 
-  if (!email || !password) {                                               // ¿falta alguno?
+  if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) { // ¿falta alguno?
     return res.status(400).json({ error: "Faltan datos obligatorios" });
   }
 
