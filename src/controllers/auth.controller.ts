@@ -20,6 +20,14 @@ export async function register(req: Request, res: Response) {
     return res.status(400).json({ error: "Faltan datos obligatorios" });
   }
 
+  if (firstName.trim().length < 2) {
+    return res.status(400).json({ error: "Completá tu nombre" });
+  }
+
+  if (lastName.trim().length < 2) {
+    return res.status(400).json({ error: "Completá tu apellido" });
+  }
+
   if (firstName.trim().length > 100) {
     return res.status(400).json({ error: "El nombre puede tener hasta 100 caracteres" });
   }
