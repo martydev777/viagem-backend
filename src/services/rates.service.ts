@@ -105,3 +105,15 @@ function formatRate(from: string, to: string, entry: CachedRate) {
     updatedAt: new Date(entry.fetchedAt).toISOString(),          // cuándo se obtuvo
   };
 }
+
+// ==================== VISTA PREVIA ====================
+
+export async function getPreview(from: string, to: string, amount: number) {
+  const rateInfo = await getRate(from, to);                          // busca la tasa (con caché y respaldo)
+  const converted = Math.round(amount * rateInfo.rate * 100) / 100;  // monto × tasa, redondeado a 2 decimales
+  return {
+    ...rateInfo,                                                     // from, to, rate, source y updatedAt
+    amount,                                                          // el monto que quiere cambiar
+    converted,                                                       // cuánto recibiría
+  };
+}
