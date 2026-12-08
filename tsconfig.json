@@ -8,5 +8,5 @@
     "esModuleInterop": true,    // permite escribir: import express from "express"
     "skipLibCheck": true        // no revisa los tipos de las librerías (más rápido)
   },
-  "include": ["src"]            // compila solo lo que está en src
+  "include": ["src"]           // compila solo lo que está en src
 }
