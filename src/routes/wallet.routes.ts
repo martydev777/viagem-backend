@@ -5,6 +5,8 @@ import { createDeposit } from "../controllers/transactions.controller";
 
 const router = Router();
 
+// ==================== BILLETERA ====================
+
 /**
  * @openapi
  * /wallet:
@@ -23,6 +25,8 @@ const router = Router();
  *         description: El usuario no tiene billetera.
  */
 router.get("/", authMiddleware, getWallet);
+
+// ==================== DEPÓSITOS ====================
 
 /**
  * @openapi
@@ -49,14 +53,29 @@ router.get("/", authMiddleware, getWallet);
  *                 enum: [ARS, USD, EUR]
  *                 example: USD
  *               amount:
- *                 oneOf:
- *                   - type: string
- *                   - type: number
+ *                 type: number
+ *                 minimum: 0.01
+ *                 multipleOf: 0.01
  *                 description: Importe positivo con hasta dos decimales.
- *                 example: "200.00"
+ *                 example: 200
  *     responses:
  *       201:
  *         description: Depósito realizado correctamente.
+ *         content:
+ *           application/json:
+ *             example:
+ *               transaction:
+ *                 id: "b6f10000-0000-4000-8000-000000000001"
+ *                 operation: deposit
+ *                 from: null
+ *                 to: USD
+ *                 amount: 200
+ *                 converted: 200
+ *                 rate: null
+ *                 createdAt: "2026-12-09T16:20:00.000Z"
+ *               balance:
+ *                 currency: USD
+ *                 amount: 1200
  *       400:
  *         description: Moneda o importe inválido.
  *       401:

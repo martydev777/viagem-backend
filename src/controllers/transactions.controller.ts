@@ -4,9 +4,47 @@ import {
   deposit,
   exchange,
   transfer,
+  getTransactions,
 } from "../services/transactions.service";
 
 const VALID_CURRENCIES = ["ARS", "USD", "EUR"];
+
+const VALID_OPERATIONS = [
+  "deposit",
+  "buy",
+  "sell",
+  "swap",
+  "transfer_sent",
+  "transfer_received",
+];
+
+// ==================== VALIDACIONES COMUNES ====================
+
+function isValidCurrency(currency: unknown): currency is string {
+  return (
+    typeof currency === "string" &&
+    VALID_CURRENCIES.includes(currency)
+  );
+}
+
+function isValidAmount(amount: unknown): amount is number {
+  return (
+    typeof amount === "number" &&
+    Number.isFinite(amount) &&
+    amount > 0 &&
+    /^\d{1,13}(\.\d{1,2})?$/.test(String(amount))
+  );
+}
+
+function isValidRate(rate: unknown): rate is number {
+  return (
+    typeof rate === "number" &&
+    Number.isFinite(rate) &&
+    rate > 0 &&
+    rate < 10000000000 &&
+    Number(rate.toFixed(10)) > 0
+  );
+}
 
 // ==================== DEPÓSITOS ====================
 
@@ -25,34 +63,16 @@ export async function createDeposit(
     }
 
     // Validar la moneda.
-    if (
-      typeof currency !== "string" ||
-      !VALID_CURRENCIES.includes(currency)
-    ) {
+    if (!isValidCurrency(currency)) {
       return res.status(400).json({
-        error: "La moneda debe ser ARS, USD o EUR",
+        error: "Las monedas válidas son ARS, USD y EUR",
       });
     }
 
-    // Validar el tipo de importe.
-    if (
-      typeof amount !== "string" &&
-      typeof amount !== "number"
-    ) {
+    // Validar el importe.
+    if (!isValidAmount(amount)) {
       return res.status(400).json({
-        error: "El importe no es válido",
-      });
-    }
-
-    const amountText = String(amount);
-
-    // Validar formato, precisión e importe positivo.
-    if (
-      !/^\d{1,16}(\.\d{1,2})?$/.test(amountText) ||
-      Number(amountText) <= 0
-    ) {
-      return res.status(400).json({
-        error: "El importe debe ser positivo y tener hasta dos decimales",
+        error: "Ingresá un monto válido, positivo y con hasta 2 decimales",
       });
     }
 
@@ -60,23 +80,23 @@ export async function createDeposit(
     const result = await deposit(
       req.userId,
       currency,
-      amountText
+      String(amount)
     );
 
     return res.status(201).json(result);
 
   } catch (error) {
     if (error instanceof Error) {
-      if (error.message === "WALLET_NOT_FOUND") {
-        return res.status(404).json({
-          error: "Billetera no encontrada",
-        });
-      }
+      switch (error.message) {
+        case "WALLET_NOT_FOUND":
+          return res.status(404).json({
+            error: "Billetera no encontrada",
+          });
 
-      if (error.message === "BALANCE_NOT_FOUND") {
-        return res.status(404).json({
-          error: "Saldo de la moneda no encontrado",
-        });
+        case "BALANCE_NOT_FOUND":
+          return res.status(404).json({
+            error: "Saldo de la moneda no encontrado",
+          });
       }
     }
 
@@ -96,10 +116,10 @@ export async function createExchange(
 ) {
   try {
     const {
-      fromCurrency,
-      toCurrency,
+      from,
+      to,
       amount,
-      expectedConvertedAmount,
+      rate,
     } = req.body ?? {};
 
     // Validar la autenticación.
@@ -110,74 +130,40 @@ export async function createExchange(
     }
 
     // Validar las monedas.
-    if (
-      typeof fromCurrency !== "string" ||
-      typeof toCurrency !== "string" ||
-      !VALID_CURRENCIES.includes(fromCurrency) ||
-      !VALID_CURRENCIES.includes(toCurrency)
-    ) {
+    if (!isValidCurrency(from) || !isValidCurrency(to)) {
       return res.status(400).json({
-        error: "Las monedas deben ser ARS, USD o EUR",
+        error: "Las monedas válidas son ARS, USD y EUR",
       });
     }
 
     // Las monedas deben ser diferentes.
-    if (fromCurrency === toCurrency) {
+    if (from === to) {
       return res.status(400).json({
-        error: "Las monedas de origen y destino deben ser diferentes",
+        error: "Elegí dos monedas distintas",
       });
     }
 
-    // Validar el tipo de importe.
-    if (
-      typeof amount !== "string" &&
-      typeof amount !== "number"
-    ) {
+    // Validar el importe.
+    if (!isValidAmount(amount)) {
       return res.status(400).json({
-        error: "El importe no es válido",
+        error: "Ingresá un monto válido, positivo y con hasta 2 decimales",
       });
     }
 
-    const amountText = String(amount);
-
-    // Validar formato, precisión e importe positivo.
-    if (
-      !/^\d{1,16}(\.\d{1,2})?$/.test(amountText) ||
-      Number(amountText) <= 0
-    ) {
+    // Validar la tasa aceptada en la vista previa.
+    if (!isValidRate(rate)) {
       return res.status(400).json({
-        error: "El importe debe ser positivo y tener hasta dos decimales",
-      });
-    }
-
-    // Validar el importe esperado de la vista previa.
-    if (
-      typeof expectedConvertedAmount !== "string" &&
-      typeof expectedConvertedAmount !== "number"
-    ) {
-      return res.status(400).json({
-        error: "Debés indicar el importe convertido de la vista previa",
-      });
-    }
-
-    const expectedAmountText = String(expectedConvertedAmount);
-
-    if (
-      !/^\d{1,16}(\.\d{1,2})?$/.test(expectedAmountText) ||
-      Number(expectedAmountText) <= 0
-    ) {
-      return res.status(400).json({
-        error: "El importe esperado debe ser positivo y tener hasta dos decimales",
+        error: "Debés indicar una tasa de cambio válida",
       });
     }
 
     // Ejecutar la conversión.
     const result = await exchange(
       req.userId,
-      fromCurrency,
-      toCurrency,
-      amountText,
-      expectedAmountText
+      from,
+      to,
+      String(amount),
+      String(rate)
     );
 
     return res.status(201).json(result);
@@ -197,23 +183,23 @@ export async function createExchange(
 
         case "INSUFFICIENT_FUNDS":
           return res.status(400).json({
-            error: "Saldo insuficiente",
+            error: `No tenés saldo suficiente en ${req.body.from}`,
           });
 
         case "INVALID_CONVERTED_AMOUNT":
           return res.status(400).json({
-            error: "El importe convertido es demasiado pequeño",
+            error: "El monto es muy chico para esta operación",
           });
 
         case "RATE_CHANGED":
           return res.status(409).json({
-            error: "La cotización cambió. Confirmá nuevamente la operación",
+            error: "La tasa cambió. Revisá la nueva vista previa y confirmá de nuevo.",
             preview: (error as Error & { preview?: unknown }).preview,
           });
 
         case "RATES_UNAVAILABLE":
           return res.status(503).json({
-            error: "Las tasas de cambio no están disponibles temporalmente",
+            error: "No pudimos obtener la tasa de cambio. Probá de nuevo en unos minutos.",
           });
       }
     }
@@ -265,34 +251,16 @@ export async function createTransfer(
     }
 
     // Validar la moneda.
-    if (
-      typeof currency !== "string" ||
-      !VALID_CURRENCIES.includes(currency)
-    ) {
+    if (!isValidCurrency(currency)) {
       return res.status(400).json({
-        error: "La moneda debe ser ARS, USD o EUR",
+        error: "Las monedas válidas son ARS, USD y EUR",
       });
     }
 
-    // Validar el tipo de importe.
-    if (
-      typeof amount !== "string" &&
-      typeof amount !== "number"
-    ) {
+    // Validar el importe.
+    if (!isValidAmount(amount)) {
       return res.status(400).json({
-        error: "El importe no es válido",
-      });
-    }
-
-    const amountText = String(amount);
-
-    // Validar formato, precisión e importe positivo.
-    if (
-      !/^\d{1,16}(\.\d{1,2})?$/.test(amountText) ||
-      Number(amountText) <= 0
-    ) {
-      return res.status(400).json({
-        error: "El importe debe ser positivo y tener hasta dos decimales",
+        error: "Ingresá un monto válido, positivo y con hasta 2 decimales",
       });
     }
 
@@ -301,7 +269,7 @@ export async function createTransfer(
       req.userId,
       normalizedEmail,
       currency,
-      amountText
+      String(amount)
     );
 
     return res.status(201).json(result);
@@ -331,7 +299,7 @@ export async function createTransfer(
 
         case "INSUFFICIENT_FUNDS":
           return res.status(400).json({
-            error: "Saldo insuficiente",
+            error: `No tenés saldo suficiente en ${req.body.currency}`,
           });
 
         case "RECIPIENT_BALANCE_NOT_FOUND":
@@ -351,6 +319,115 @@ export async function createTransfer(
       }
     }
 
+    console.error(error);
+
+    return res.status(500).json({
+      error: "Error interno del servidor",
+    });
+  }
+}
+
+// ==================== HISTORIAL DE TRANSACCIONES ====================
+
+export async function listTransactions(
+  req: AuthRequest,
+  res: Response
+) {
+  try {
+    // Validar la autenticación.
+    if (!req.userId) {
+      return res.status(401).json({
+        error: "Usuario no autenticado",
+      });
+    }
+
+    // Obtener los filtros y parámetros de paginación.
+    const {
+      operation,
+      currency,
+      limit = "20",
+      offset = "0",
+    } = req.query;
+
+    // Validar el filtro por operación.
+    if (
+      operation !== undefined &&
+      (
+        typeof operation !== "string" ||
+        !VALID_OPERATIONS.includes(operation)
+      )
+    ) {
+      return res.status(400).json({
+        error: "El tipo de operación no es válido",
+      });
+    }
+
+    // Validar el filtro por moneda.
+    if (
+      currency !== undefined &&
+      !isValidCurrency(currency)
+    ) {
+      return res.status(400).json({
+        error: "Las monedas válidas son ARS, USD y EUR",
+      });
+    }
+
+    // Validar el formato del límite.
+    if (
+      typeof limit !== "string" ||
+      !/^\d+$/.test(limit)
+    ) {
+      return res.status(400).json({
+        error: "El límite debe ser un número entero entre 1 y 50",
+      });
+    }
+
+    const limitNumber = Number(limit);
+
+    // Validar el rango del límite.
+    if (
+      !Number.isSafeInteger(limitNumber) ||
+      limitNumber < 1 ||
+      limitNumber > 50
+    ) {
+      return res.status(400).json({
+        error: "El límite debe ser un número entero entre 1 y 50",
+      });
+    }
+
+    // Validar el formato del desplazamiento.
+    if (
+      typeof offset !== "string" ||
+      !/^\d+$/.test(offset)
+    ) {
+      return res.status(400).json({
+        error: "El offset debe ser un número entero mayor o igual a 0",
+      });
+    }
+
+    const offsetNumber = Number(offset);
+
+    // Validar el rango del desplazamiento.
+    if (
+      !Number.isSafeInteger(offsetNumber) ||
+      offsetNumber < 0
+    ) {
+      return res.status(400).json({
+        error: "El offset debe ser un número entero mayor o igual a 0",
+      });
+    }
+
+    // Consultar los movimientos del usuario autenticado.
+    const result = await getTransactions(req.userId, {
+      operation,
+      currency,
+      limit: limitNumber,
+      offset: offsetNumber,
+    });
+
+    return res.status(200).json(result);
+
+  } catch (error) {
     console.error(error);
 
     return res.status(500).json({

@@ -62,20 +62,21 @@ export async function deposit(
 
     await client.query("COMMIT");
 
+    // Adaptar la respuesta al contrato de la API.
     return {
       transaction: {
         id: transaction.id,
         operation: "deposit",
-        fromCurrency: null,
-        toCurrency: currency,
-        amount: transaction.amount,
-        convertedAmount: transaction.amount,
+        from: null,
+        to: currency,
+        amount: Number(transaction.amount),
+        converted: Number(transaction.amount),
         rate: null,
         createdAt: transaction.created_at,
       },
       balance: {
         currency: balance.currency,
-        amount: balance.amount,
+        amount: Number(balance.amount),
       },
     };
   } catch (error) {
@@ -90,30 +91,46 @@ export async function deposit(
 
 export async function exchange(
   userId: string,
-  fromCurrency: string,
-  toCurrency: string,
+  from: string,
+  to: string,
   amount: string,
-  expectedConvertedAmount: string
+  expectedRate: string
 ) {
   // Determinar el tipo de operación.
   const operation =
-    fromCurrency === "ARS"
+    from === "ARS"
       ? "buy"
-      : toCurrency === "ARS"
+      : to === "ARS"
         ? "sell"
         : "swap";
 
-  // Obtener la tasa de cambio.
-  const rateInfo = await getRate(fromCurrency, toCurrency);
+  // Obtener la tasa de cambio actual.
+  const rateInfo = await getRate(from, to);
   const rate = rateInfo.rate.toFixed(10);
 
-  // Utilizar el mismo cálculo decimal que la vista previa.
-  const convertedAmount = calculateConversion(
+  // Mantener la precisión decimal del cálculo.
+  const converted = calculateConversion(
     amount,
     rateInfo.rate
   );
 
-  if (Number(convertedAmount) <= 0) {
+  // Comparar la tasa actual con la aceptada por el usuario.
+  // Provisionalmente se compara con diez decimales.
+  if (rate !== Number(expectedRate).toFixed(10)) {
+    throw Object.assign(new Error("RATE_CHANGED"), {
+      preview: {
+        from,
+        to,
+        rate: rateInfo.rate,
+        source: rateInfo.source,
+        updatedAt: rateInfo.updatedAt,
+        amount: Number(amount),
+        converted: Number(converted),
+      },
+    });
+  }
+
+  if (Number(converted) <= 0) {
     throw new Error("INVALID_CONVERTED_AMOUNT");
   }
 
@@ -137,26 +154,6 @@ export async function exchange(
 
     const walletId = walletResult.rows[0].id;
 
-    // Comprobar si cambió el importe de la vista previa.
-    const comparisonResult = await client.query(
-      `SELECT ABS($1::numeric - $2::numeric) > 0.01 AS changed`,
-      [convertedAmount, expectedConvertedAmount]
-    );
-
-    if (comparisonResult.rows[0].changed) {
-      throw Object.assign(new Error("RATE_CHANGED"), {
-        preview: {
-          from: fromCurrency,
-          to: toCurrency,
-          amount: Number(amount),
-          converted: Number(convertedAmount),
-          rate: rateInfo.rate,
-          source: rateInfo.source,
-          updatedAt: rateInfo.updatedAt,
-        },
-      });
-    }
-
     // Descontar el importe si hay saldo suficiente.
     const debitResult = await client.query(
       `UPDATE balances
@@ -165,7 +162,7 @@ export async function exchange(
        AND currency = $3
        AND amount >= $1::numeric
        RETURNING currency, amount`,
-      [amount, walletId, fromCurrency]
+      [amount, walletId, from]
     );
 
     if (debitResult.rows.length === 0) {
@@ -179,7 +176,7 @@ export async function exchange(
        WHERE wallet_id = $2
        AND currency = $3
        RETURNING currency, amount`,
-      [convertedAmount, walletId, toCurrency]
+      [converted, walletId, to]
     );
 
     if (creditResult.rows.length === 0) {
@@ -202,10 +199,10 @@ export async function exchange(
                 exchange_rate, created_at`,
       [
         walletId,
-        fromCurrency,
-        toCurrency,
+        from,
+        to,
         amount,
-        convertedAmount,
+        converted,
         rate,
       ]
     );
@@ -214,20 +211,27 @@ export async function exchange(
 
     await client.query("COMMIT");
 
+    // Adaptar la respuesta al contrato de la API.
     return {
       transaction: {
         id: transaction.id,
         operation,
-        fromCurrency,
-        toCurrency,
-        amount: transaction.amount,
-        convertedAmount: transaction.converted_amount,
-        rate: transaction.exchange_rate,
+        from,
+        to,
+        amount: Number(transaction.amount),
+        converted: Number(transaction.converted_amount),
+        rate: Number(transaction.exchange_rate),
         createdAt: transaction.created_at,
       },
       balances: [
-        debitResult.rows[0],
-        creditResult.rows[0],
+        {
+          currency: debitResult.rows[0].currency,
+          amount: Number(debitResult.rows[0].amount),
+        },
+        {
+          currency: creditResult.rows[0].currency,
+          amount: Number(creditResult.rows[0].amount),
+        },
       ],
     };
   } catch (error) {
@@ -308,7 +312,7 @@ export async function transfer(
       throw new Error("RECIPIENT_WALLET_NOT_FOUND");
     }
 
-    // Descontar el importe al remitente si tiene saldo suficiente.
+    // Descontar el importe al remitente.
     const debitResult = await client.query(
       `UPDATE balances
        SET amount = amount - $1::numeric
@@ -337,7 +341,7 @@ export async function transfer(
       throw new Error("RECIPIENT_BALANCE_NOT_FOUND");
     }
 
-    // Generar un identificador compartido para ambos movimientos.
+    // Generar un identificador compartido.
     const transferId = randomUUID();
 
     // Registrar la transferencia enviada.
@@ -383,27 +387,29 @@ export async function transfer(
 
     const transaction = sentResult.rows[0];
 
-    // Confirmar todos los cambios.
     await client.query("COMMIT");
 
+    // Unificar el formato con las demás operaciones.
     return {
       transaction: {
         id: transaction.id,
         transferId,
         operation: "transfer_sent",
         recipientEmail: recipient.email,
-        fromCurrency: currency,
-        toCurrency: currency,
-        amount: transaction.amount,
-        convertedAmount: null,
+        from: currency,
+        to: currency,
+        amount: Number(transaction.amount),
+        converted: null,
         rate: null,
         createdAt: transaction.created_at,
       },
-      balance: debitResult.rows[0],
+      balance: {
+        currency: debitResult.rows[0].currency,
+        amount: Number(debitResult.rows[0].amount),
+      },
     };
 
   } catch (error) {
-    // Revertir todos los cambios si ocurre algún error.
     await client.query("ROLLBACK");
     throw error;
 
@@ -412,3 +418,157 @@ export async function transfer(
   }
 }
 
+// ==================== HISTORIAL DE TRANSACCIONES ====================
+
+interface TransactionFilters {
+  operation?: string;
+  currency?: string;
+  limit: number;
+  offset: number;
+}
+
+export async function getTransactions(
+  userId: string,
+  filters: TransactionFilters
+) {
+  const { operation, currency, limit, offset } = filters;
+
+  // Identificar las operaciones según su tipo y monedas.
+  const operationExpression = `
+    CASE
+      WHEN t.type = 'exchange' THEN
+        CASE
+          WHEN t.from_currency = 'ARS' THEN 'buy'
+          WHEN t.to_currency = 'ARS' THEN 'sell'
+          ELSE 'swap'
+        END
+      ELSE t.type
+    END
+  `;
+
+  // Consultar únicamente los movimientos del usuario autenticado.
+  const conditions: string[] = ["w.user_id = $1"];
+  const values: (string | number)[] = [userId];
+
+  // Aplicar el filtro por operación.
+  if (operation) {
+    values.push(operation);
+
+    conditions.push(
+      `(${operationExpression}) = $${values.length}`
+    );
+  }
+
+  // Aplicar el filtro por moneda de origen o destino.
+  if (currency) {
+    values.push(currency);
+
+    conditions.push(
+      `(t.from_currency = $${values.length}
+        OR t.to_currency = $${values.length})`
+    );
+  }
+
+  const whereClause = conditions.join(" AND ");
+
+  // Contar todos los movimientos que coinciden con los filtros.
+  const countResult = await pool.query(
+    `SELECT COUNT(*) AS total
+     FROM transactions t
+     INNER JOIN wallets w ON w.id = t.wallet_id
+     WHERE ${whereClause}`,
+    values
+  );
+
+  const total = Number(countResult.rows[0].total);
+
+  // Agregar los parámetros de paginación.
+  const paginatedValues = [...values, limit, offset];
+
+  const limitPosition = values.length + 1;
+  const offsetPosition = values.length + 2;
+
+  // Obtener los movimientos y los datos de las transferencias.
+  const result = await pool.query(
+    `SELECT
+       t.id,
+       t.type,
+       ${operationExpression} AS operation,
+       t.from_currency,
+       t.to_currency,
+       t.amount,
+       t.converted_amount,
+       t.exchange_rate,
+       t.created_at,
+       t.transfer_id,
+       counterparty_user.email AS counterparty_email
+     FROM transactions t
+     INNER JOIN wallets w
+       ON w.id = t.wallet_id
+     LEFT JOIN wallets counterparty_wallet
+       ON counterparty_wallet.id = t.counterparty_wallet_id
+     LEFT JOIN users counterparty_user
+       ON counterparty_user.id = counterparty_wallet.user_id
+     WHERE ${whereClause}
+     ORDER BY t.created_at DESC, t.id DESC
+     LIMIT $${limitPosition}
+     OFFSET $${offsetPosition}`,
+    paginatedValues
+  );
+
+  // Adaptar los movimientos al contrato de la API.
+  const transactions = result.rows.map((row) => {
+    const isDeposit = row.type === "deposit";
+
+    const isTransfer =
+      row.type === "transfer_sent" ||
+      row.type === "transfer_received";
+
+    return {
+      id: row.id,
+      operation: row.operation,
+
+      from: isDeposit
+        ? null
+        : row.from_currency,
+
+      to: isDeposit || isTransfer
+        ? row.from_currency
+        : row.to_currency,
+
+      amount: Number(row.amount),
+
+      converted: isDeposit
+        ? Number(row.amount)
+        : row.converted_amount !== null
+          ? Number(row.converted_amount)
+          : null,
+
+      rate: row.exchange_rate !== null
+        ? Number(row.exchange_rate)
+        : null,
+
+      createdAt: row.created_at,
+
+      // Agregar información adicional solo en transferencias.
+      ...(isTransfer
+        ? {
+            transferId: row.transfer_id,
+
+            ...(row.type === "transfer_sent"
+              ? {
+                  recipientEmail: row.counterparty_email,
+                }
+              : {
+                  senderEmail: row.counterparty_email,
+                }),
+          }
+        : {}),
+    };
+  });
+
+  return {
+    transactions,
+    total,
+  };
+}
