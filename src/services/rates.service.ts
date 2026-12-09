@@ -40,22 +40,19 @@ async function fetchFromFrankfurter(from: string, to: string): Promise<number> {
 // ==================== API DE RESPALDO: EXCHANGERATE-API ====================
 
 async function fetchFromExchangeRateApi(from: string, to: string): Promise<number> {
-  const apiKey = process.env.EXCHANGE_RATE_API_KEY;              // la clave guardada en el .env
-  if (!apiKey) {                                                 // si no está configurada
-    throw new Error("Falta EXCHANGE_RATE_API_KEY");              // no puede usar esta API
-  }
-  const response = await fetch(                                  // le pide la tasa a ExchangeRate-API
-    `https://v6.exchangerate-api.com/v6/${apiKey}/pair/${from}/${to}`, // por ejemplo /pair/USD/ARS
+  const response = await fetch(                                  // le pide las tasas a ExchangeRate-API (versión sin clave)
+    `https://open.er-api.com/v6/latest/${from}`,                 // por ejemplo /latest/USD: todas las tasas desde el dólar
     { signal: AbortSignal.timeout(TIMEOUT_MS) }                  // si tarda más de 5 segundos, la corta
   );
   if (!response.ok) {                                            // si respondió con error
     throw new Error(`ExchangeRate-API respondió ${response.status}`);
   }
   const data = await response.json();                            // lee la respuesta
-  if (data.result !== "success" || typeof data.conversion_rate !== "number") { // si no salió bien
+  const rate = data.rates?.[to];                                 // busca la tasa de la moneda de destino
+  if (data.result !== "success" || typeof rate !== "number") {   // si no salió bien o no está esa moneda
     throw new Error("ExchangeRate-API no devolvió una tasa válida");
   }
-  return data.conversion_rate;                                   // devuelve la tasa
+  return rate;                                                   // devuelve la tasa
 }
 
 // ==================== OBTENER LA TASA (EN ORDEN) ====================

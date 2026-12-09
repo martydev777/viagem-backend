@@ -7,8 +7,8 @@ function frankfurterOk(rate: number) {                           // simula que F
   return { ok: true, json: async () => ({ rate }) };             // con la tasa que le pasemos
 }
 
-function exchangeRateApiOk(rate: number) {                       // simula que ExchangeRate-API responde bien
-  return { ok: true, json: async () => ({ result: "success", conversion_rate: rate }) };
+function exchangeRateApiOk(rate: number) {                     // simula que ExchangeRate-API responde bien
+  return { ok: true, json: async () => ({ result: "success", rates: { ARS: rate } }) }; // con la tasa en pesos
 }
 
 // ==================== PREPARACIÓN ====================
