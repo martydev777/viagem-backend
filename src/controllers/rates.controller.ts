@@ -1,6 +1,7 @@
 import { Request, Response } from "express";                     // los tipos de pedido y respuesta
-import { getRate,getPreview, CURRENCIES } from "../services/rates.service"; // la función de tasas y las monedas válidas
+import { getRate, getPreview, CURRENCIES } from "../services/rates.service"; // tasas, vista previa y monedas válidas
 
+// ==================== TASA ====================
 
 export async function getRateController(req: Request, res: Response) {
   const from = String(req.query.from || "").toUpperCase();       // moneda de origen, en mayúscula
@@ -26,10 +27,13 @@ export async function getRateController(req: Request, res: Response) {
   }
 }
 
+// ==================== VISTA PREVIA ====================
+
 export async function getPreviewController(req: Request, res: Response) {
   const from = String(req.query.from || "").toUpperCase();       // moneda de origen, en mayúscula
   const to = String(req.query.to || "").toUpperCase();           // moneda de destino, en mayúscula
-  const amount = Number(req.query.amount);                       // el monto, pasado de texto a número
+  const rawAmount = String(req.query.amount || "");              // el monto tal como llegó, en texto
+  const amount = Number(rawAmount);                              // el monto, pasado a número
 
   if (!CURRENCIES.includes(from) || !CURRENCIES.includes(to)) {  // si alguna no es ARS, USD o EUR
     return res.status(400).json({ error: "Las monedas válidas son ARS, USD y EUR" });
@@ -39,8 +43,8 @@ export async function getPreviewController(req: Request, res: Response) {
     return res.status(400).json({ error: "Elegí dos monedas distintas" });
   }
 
-  if (!Number.isFinite(amount) || amount <= 0) {                 // si no es un número o es 0 o negativo
-    return res.status(400).json({ error: "El monto tiene que ser mayor a 0" });
+  if (!/^\d+(\.\d{1,2})?$/.test(rawAmount) || amount <= 0) {     // solo números, con hasta 2 decimales, mayores a 0
+    return res.status(400).json({ error: "El monto tiene que ser mayor a 0 y tener hasta 2 decimales" });
   }
 
   try {
