@@ -55,7 +55,17 @@ export async function registerUser(data: RegisterData) {
       [walletId, INITIAL_BALANCES.ARS, INITIAL_BALANCES.USD, INITIAL_BALANCES.EUR]
     );
 
-    await client.query("COMMIT");                          // salió todo bien: guarda los tres cambios juntos
+    // el depósito inicial queda guardado como movimiento en el historial
+    if (INITIAL_BALANCES.USD > 0) {                        // si arranca con dólares de demo
+      await client.query(                                  // guarda el depósito en transactions
+        `INSERT INTO transactions (wallet_id, type, from_currency, amount)
+         VALUES ($1, 'deposit', 'USD', $2)`,
+        [walletId, INITIAL_BALANCES.USD]
+      );
+    }
+  
+
+    await client.query("COMMIT");                          // salió todo bien: guarda los cambios juntos
 
     return user;                                           // devuelve el usuario creado
   } catch (error: any) {
