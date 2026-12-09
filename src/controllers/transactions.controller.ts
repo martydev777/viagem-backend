@@ -1,6 +1,10 @@
 import { Response } from "express";
 import { AuthRequest } from "../middlewares/auth.middleware";
-import { deposit, exchange } from "../services/transactions.service";
+import {
+  deposit,
+  exchange,
+  transfer,
+} from "../services/transactions.service";
 
 const VALID_CURRENCIES = ["ARS", "USD", "EUR"];
 
@@ -210,6 +214,139 @@ export async function createExchange(
         case "RATES_UNAVAILABLE":
           return res.status(503).json({
             error: "Las tasas de cambio no están disponibles temporalmente",
+          });
+      }
+    }
+
+    console.error(error);
+
+    return res.status(500).json({
+      error: "Error interno del servidor",
+    });
+  }
+}
+
+// ==================== TRANSFERENCIAS ENTRE USUARIOS ====================
+
+export async function createTransfer(
+  req: AuthRequest,
+  res: Response
+) {
+  try {
+    const {
+      recipientEmail,
+      currency,
+      amount,
+    } = req.body ?? {};
+
+    // Validar la autenticación del remitente.
+    if (!req.userId) {
+      return res.status(401).json({
+        error: "Usuario no autenticado",
+      });
+    }
+
+    // Validar el correo electrónico del destinatario.
+    if (typeof recipientEmail !== "string") {
+      return res.status(400).json({
+        error: "Debés indicar el correo electrónico del destinatario",
+      });
+    }
+
+    const normalizedEmail = recipientEmail.trim().toLowerCase();
+
+    if (
+      normalizedEmail.length > 255 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+    ) {
+      return res.status(400).json({
+        error: "El correo electrónico del destinatario no es válido",
+      });
+    }
+
+    // Validar la moneda.
+    if (
+      typeof currency !== "string" ||
+      !VALID_CURRENCIES.includes(currency)
+    ) {
+      return res.status(400).json({
+        error: "La moneda debe ser ARS, USD o EUR",
+      });
+    }
+
+    // Validar el tipo de importe.
+    if (
+      typeof amount !== "string" &&
+      typeof amount !== "number"
+    ) {
+      return res.status(400).json({
+        error: "El importe no es válido",
+      });
+    }
+
+    const amountText = String(amount);
+
+    // Validar formato, precisión e importe positivo.
+    if (
+      !/^\d{1,16}(\.\d{1,2})?$/.test(amountText) ||
+      Number(amountText) <= 0
+    ) {
+      return res.status(400).json({
+        error: "El importe debe ser positivo y tener hasta dos decimales",
+      });
+    }
+
+    // Ejecutar la transferencia.
+    const result = await transfer(
+      req.userId,
+      normalizedEmail,
+      currency,
+      amountText
+    );
+
+    return res.status(201).json(result);
+
+  } catch (error) {
+    if (error instanceof Error) {
+      switch (error.message) {
+        case "RECIPIENT_NOT_FOUND":
+          return res.status(404).json({
+            error: "No existe un usuario con ese correo electrónico",
+          });
+
+        case "SELF_TRANSFER":
+          return res.status(400).json({
+            error: "No podés realizar una transferencia a tu propia billetera",
+          });
+
+        case "WALLET_NOT_FOUND":
+          return res.status(404).json({
+            error: "Billetera no encontrada",
+          });
+
+        case "RECIPIENT_WALLET_NOT_FOUND":
+          return res.status(404).json({
+            error: "El destinatario no tiene una billetera disponible",
+          });
+
+        case "INSUFFICIENT_FUNDS":
+          return res.status(400).json({
+            error: "Saldo insuficiente",
+          });
+
+        case "RECIPIENT_BALANCE_NOT_FOUND":
+          return res.status(404).json({
+            error: "El destinatario no tiene disponible esa moneda",
+          });
+
+        case "INVALID_CURRENCY":
+          return res.status(400).json({
+            error: "La moneda no es válida",
+          });
+
+        case "INVALID_AMOUNT":
+          return res.status(400).json({
+            error: "El importe no es válido",
           });
       }
     }

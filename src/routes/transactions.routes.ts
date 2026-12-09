@@ -1,8 +1,13 @@
 import { Router } from "express";
 import { authMiddleware } from "../middlewares/auth.middleware";
-import { createExchange } from "../controllers/transactions.controller";
+import {
+  createExchange,
+  createTransfer,
+} from "../controllers/transactions.controller";
 
 const router = Router();
+
+// ==================== COMPRA, VENTA Y CONVERSIÓN ====================
 
 /**
  * @swagger
@@ -60,6 +65,56 @@ const router = Router();
  *         description: Error interno del servidor
  */
 router.post("/", authMiddleware, createExchange);
+
+// ==================== TRANSFERENCIAS ENTRE USUARIOS ====================
+
+/**
+ * @swagger
+ * /transactions/transfer:
+ *   post:
+ *     summary: Transferir dinero a otro usuario
+ *     description: Transfiere dinero entre dos billeteras de Viagem mediante el correo electrónico del destinatario. Ambos movimientos se registran de forma atómica y comparten un identificador de transferencia.
+ *     tags: [Transactions]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - recipientEmail
+ *               - currency
+ *               - amount
+ *             properties:
+ *               recipientEmail:
+ *                 type: string
+ *                 format: email
+ *                 maxLength: 255
+ *                 example: legacy.test@example.com
+ *               currency:
+ *                 type: string
+ *                 enum: [ARS, USD, EUR]
+ *                 example: USD
+ *               amount:
+ *                 oneOf:
+ *                   - type: string
+ *                   - type: number
+ *                 example: "100.00"
+ *     responses:
+ *       201:
+ *         description: Transferencia realizada correctamente
+ *       400:
+ *         description: Datos inválidos, saldo insuficiente o transferencia a uno mismo
+ *       401:
+ *         description: Usuario no autenticado
+ *       404:
+ *         description: Destinatario, billetera o saldo no encontrado
+ *       500:
+ *         description: Error interno del servidor
+ */
+router.post("/transfer", authMiddleware, createTransfer);
 
 export default router;
 

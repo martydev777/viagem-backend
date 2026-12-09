@@ -1,6 +1,7 @@
 import pool from "../config/database";
 import { getRate } from "./rates.service";
 import { calculateConversion } from "../utils/currency.utils";
+import { randomUUID } from "node:crypto";
 
 // ==================== DEPÓSITOS ====================
 
@@ -232,6 +233,180 @@ export async function exchange(
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
+  } finally {
+    client.release();
+  }
+}
+
+// ==================== TRANSFERENCIAS ENTRE USUARIOS ====================
+
+export async function transfer(
+  userId: string,
+  recipientEmail: string,
+  currency: string,
+  amount: string
+) {
+  // Validar los datos antes de iniciar la transacción.
+  if (!["ARS", "USD", "EUR"].includes(currency)) {
+    throw new Error("INVALID_CURRENCY");
+  }
+
+  if (
+    !/^\d{1,16}(\.\d{1,2})?$/.test(amount) ||
+    Number(amount) <= 0
+  ) {
+    throw new Error("INVALID_AMOUNT");
+  }
+
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    // Buscar al destinatario mediante su correo electrónico.
+    const recipientResult = await client.query(
+      `SELECT id, email
+       FROM users
+       WHERE email = $1`,
+      [recipientEmail.trim().toLowerCase()]
+    );
+
+    if (recipientResult.rows.length === 0) {
+      throw new Error("RECIPIENT_NOT_FOUND");
+    }
+
+    const recipient = recipientResult.rows[0];
+
+    // Impedir transferencias a uno mismo.
+    if (recipient.id === userId) {
+      throw new Error("SELF_TRANSFER");
+    }
+
+    // Buscar y bloquear ambas billeteras en un orden fijo.
+    const walletsResult = await client.query(
+      `SELECT id, user_id
+       FROM wallets
+       WHERE user_id IN ($1, $2)
+       ORDER BY id
+       FOR NO KEY UPDATE`,
+      [userId, recipient.id]
+    );
+
+    const senderWallet = walletsResult.rows.find(
+      (wallet) => wallet.user_id === userId
+    );
+
+    const recipientWallet = walletsResult.rows.find(
+      (wallet) => wallet.user_id === recipient.id
+    );
+
+    if (!senderWallet) {
+      throw new Error("WALLET_NOT_FOUND");
+    }
+
+    if (!recipientWallet) {
+      throw new Error("RECIPIENT_WALLET_NOT_FOUND");
+    }
+
+    // Descontar el importe al remitente si tiene saldo suficiente.
+    const debitResult = await client.query(
+      `UPDATE balances
+       SET amount = amount - $1::numeric
+       WHERE wallet_id = $2
+       AND currency = $3
+       AND amount >= $1::numeric
+       RETURNING currency, amount`,
+      [amount, senderWallet.id, currency]
+    );
+
+    if (debitResult.rows.length === 0) {
+      throw new Error("INSUFFICIENT_FUNDS");
+    }
+
+    // Acreditar el importe al destinatario.
+    const creditResult = await client.query(
+      `UPDATE balances
+       SET amount = amount + $1::numeric
+       WHERE wallet_id = $2
+       AND currency = $3
+       RETURNING currency, amount`,
+      [amount, recipientWallet.id, currency]
+    );
+
+    if (creditResult.rows.length === 0) {
+      throw new Error("RECIPIENT_BALANCE_NOT_FOUND");
+    }
+
+    // Generar un identificador compartido para ambos movimientos.
+    const transferId = randomUUID();
+
+    // Registrar la transferencia enviada.
+    const sentResult = await client.query(
+      `INSERT INTO transactions (
+        wallet_id,
+        type,
+        from_currency,
+        amount,
+        counterparty_wallet_id,
+        transfer_id
+      )
+      VALUES ($1, 'transfer_sent', $2, $3, $4, $5)
+      RETURNING id, amount, created_at`,
+      [
+        senderWallet.id,
+        currency,
+        amount,
+        recipientWallet.id,
+        transferId,
+      ]
+    );
+
+    // Registrar la transferencia recibida.
+    await client.query(
+      `INSERT INTO transactions (
+        wallet_id,
+        type,
+        from_currency,
+        amount,
+        counterparty_wallet_id,
+        transfer_id
+      )
+      VALUES ($1, 'transfer_received', $2, $3, $4, $5)`,
+      [
+        recipientWallet.id,
+        currency,
+        amount,
+        senderWallet.id,
+        transferId,
+      ]
+    );
+
+    const transaction = sentResult.rows[0];
+
+    // Confirmar todos los cambios.
+    await client.query("COMMIT");
+
+    return {
+      transaction: {
+        id: transaction.id,
+        transferId,
+        operation: "transfer_sent",
+        recipientEmail: recipient.email,
+        fromCurrency: currency,
+        toCurrency: currency,
+        amount: transaction.amount,
+        convertedAmount: null,
+        rate: null,
+        createdAt: transaction.created_at,
+      },
+      balance: debitResult.rows[0],
+    };
+
+  } catch (error) {
+    // Revertir todos los cambios si ocurre algún error.
+    await client.query("ROLLBACK");
+    throw error;
+
   } finally {
     client.release();
   }
