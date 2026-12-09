@@ -31,7 +31,7 @@ async function fetchFromFrankfurter(from: string, to: string): Promise<number> {
     throw new Error(`Frankfurter respondió ${response.status}`); // la da por caída
   }
   const data = await response.json();                            // lee la respuesta
-  if (typeof data.rate !== "number") {                           // si no trae la tasa como número
+  if (!Number.isFinite(data.rate) || data.rate <= 0) {           // si no es un número válido y mayor a 0
     throw new Error("Frankfurter no devolvió una tasa válida");  // también la da por caída
   }
   return data.rate;                                              // devuelve la tasa
@@ -49,7 +49,7 @@ async function fetchFromExchangeRateApi(from: string, to: string): Promise<numbe
   }
   const data = await response.json();                            // lee la respuesta
   const rate = data.rates?.[to];                                 // busca la tasa de la moneda de destino
-  if (data.result !== "success" || typeof rate !== "number") {   // si no salió bien o no está esa moneda
+  if (data.result !== "success" || !Number.isFinite(rate) || rate <= 0) { // si no salió bien o la tasa no es válida
     throw new Error("ExchangeRate-API no devolvió una tasa válida");
   }
   return rate;                                                   // devuelve la tasa
