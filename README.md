@@ -9,7 +9,8 @@ monedas desde una única plataforma.
 Permite administrar saldos en ARS, USD y EUR, realizar
 depósitos simulados, comprar y vender divisas, intercambiar
 monedas, transferir fondos entre usuarios y consultar
-el historial de movimientos.
+el historial de movimientos. También envía notificaciones por correo
+electrónico después de confirmar operaciones financieras.
 
 El backend gestiona la lógica de negocio, la persistencia
 de datos, la autenticación y la comunicación con el frontend
@@ -34,6 +35,8 @@ Proyecto Final — Full Stack Developer — Henry.
 - Vitest
 - Frankfurter API
 - ExchangeRate-API
+- Amazon Simple Email Service (SES)
+- AWS SDK para JavaScript v3 (`@aws-sdk/client-ses`)
 
 ## Instalación
 
@@ -65,6 +68,11 @@ PORT=3000
 DATABASE_URL=
 JWT_SECRET=
 JWT_EXPIRES_IN=1h
+AWS_REGION=eu-north-1
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+SES_FROM_EMAIL=
+EMAIL_NOTIFICATIONS_ENABLED=false
 ```
 
 | Variable | Descripción |
@@ -73,6 +81,11 @@ JWT_EXPIRES_IN=1h
 | DATABASE_URL | Cadena de conexión a PostgreSQL. |
 | JWT_SECRET | Clave secreta para firmar los tokens JWT. |
 | JWT_EXPIRES_IN | Tiempo de expiración del token. |
+| AWS_REGION | Región de Amazon SES. |
+| AWS_ACCESS_KEY_ID | Identificador de la clave de acceso IAM. |
+| AWS_SECRET_ACCESS_KEY | Clave secreta de acceso IAM. |
+| SES_FROM_EMAIL | Remitente verificado en SES. |
+| EMAIL_NOTIFICATIONS_ENABLED | Habilita las notificaciones cuando vale `true`. |
 
 Las credenciales y claves secretas no deben compartirse
 públicamente ni subirse al repositorio.
@@ -211,7 +224,7 @@ src/
 - Controllers: validación de solicitudes y respuestas HTTP.
 - Services: lógica de negocio y acceso a datos.
 - Middlewares: autenticación y protección de rutas.
-- Config: configuración de PostgreSQL y Swagger.
+- Config: configuración de PostgreSQL, Swagger y Amazon SES.
 - Utils: funciones auxiliares y cálculos monetarios.
 - Database: scripts SQL y migraciones.
 
@@ -364,6 +377,36 @@ El historial admite:
 - Paginación mediante limit y offset.
 - Orden descendente por fecha de creación.
 - Identificación de transferencias enviadas y recibidas.
+
+### Notificaciones por correo electrónico
+
+Amazon SES envía confirmaciones de las siguientes operaciones:
+
+| Operación | Notificación |
+| --- | --- |
+| deposit | Depósito realizado. |
+| buy | Compra de divisas confirmada. |
+| sell | Venta de divisas confirmada. |
+| swap | Conversión realizada. |
+| transfer_sent | Transferencia enviada. |
+| transfer_received | Transferencia recibida. |
+
+En cada transferencia se intenta enviar un correo al emisor y otro
+al receptor, con la misma referencia de transferencia.
+Los mensajes incluyen los datos relevantes de la operación y aclaran
+que los fondos son simulados.
+
+Componentes:
+
+- `src/config/ses.ts`: configuración del cliente SES.
+- `src/services/email.service.ts`: envío mediante AWS SDK y manejo de errores.
+- `src/services/notifications.service.ts`: destinatarios, mensajes y cola de envíos.
+- `src/controllers/transactions.controller.ts`: inicio de las notificaciones después de confirmar las operaciones.
+
+Para habilitar los envíos, configurar las variables de AWS y establecer
+`EMAIL_NOTIFICATIONS_ENABLED=true`. El remitente debe estar verificado
+en la región configurada. El depósito de bienvenida se registra en el
+historial, pero no forma parte de las notificaciones de este módulo.
 
 ## API REST
 
@@ -585,6 +628,23 @@ También se utiliza un índice único sobre transfer_id
 y type para evitar movimientos duplicados de una
 misma transferencia.
 
+### Desacoplamiento de las notificaciones
+
+Las notificaciones se inician después del COMMIT de la operación financiera.
+El controlador no espera a que termine el envío para responder al cliente.
+Los errores de SES se gestionan de manera independiente y no deben revertir
+los movimientos ya confirmados en PostgreSQL.
+
+Se utiliza una cola en memoria con una espera de 1.100 ms después de cada
+intento de envío para respetar el límite de frecuencia del Sandbox en una
+única instancia del backend. El cliente SES tiene un máximo de tres
+intentos configurado y cada llamada dispone de una señal de cancelación
+por tiempo de espera de 10 segundos.
+
+La cola no es persistente ni compartida entre instancias. No garantiza
+la entrega, la recuperación tras reinicios ni el reenvío posterior de
+notificaciones fallidas.
+
 ## Seguridad
 
 Las contraseñas se almacenan mediante hashes generados
@@ -612,6 +672,11 @@ el riesgo de inyección SQL.
 Las credenciales se administran mediante variables
 de entorno.
 
+Para Amazon SES se utiliza un usuario IAM específico con permisos
+limitados a `ses:SendEmail` desde la identidad autorizada. Las claves
+se almacenan en variables de entorno y nunca en el repositorio.
+Se recomienda rotar o eliminar las claves cuando dejen de utilizarse.
+
 ## Documentación de la API
 
 La documentación interactiva utiliza Swagger y
@@ -635,21 +700,54 @@ El proyecto utiliza Vitest para automatizar las pruebas.
 
 ```bash
 npm test
-```
-
-Para verificar la compilación de TypeScript:
-
-```bash
 npm run build
 ```
 
-Las pruebas incluyen autenticación, contraseñas,
-cotizaciones, proveedores de respaldo y cálculos
-monetarios.
+### Resultados de las ramas de desarrollo
 
-La ampliación de las pruebas de operaciones financieras,
-controladores e integración con PostgreSQL se desarrolla
-en la rama feature/transactions-tests.
+| Rama | Pruebas unitarias | Pruebas de integración |
+| --- | ---: | ---: |
+| `feature/transactions-tests` | 179 | 23 |
+| `feature/email-notifications` | 50 | — |
+
+Las ramas comparten 20 pruebas de base. El total esperado al integrarlas
+es de 232 pruebas distintas (209 unitarias y 23 de integración), pendiente
+de ejecución conjunta.
+
+Las pruebas cubren autenticación, contraseñas, cotizaciones, respaldo,
+caché, cálculos monetarios, depósitos, conversiones, transferencias,
+historial, validaciones, controladores y manejo de errores.
+
+El módulo SES incorpora 10 pruebas del servicio de correo y 20 del
+servicio de notificaciones. Utiliza mocks y temporizadores simulados,
+sin enviar correos reales. Las pruebas financieras desactivan los envíos.
+
+### Pruebas de integración con PostgreSQL
+
+Los siguientes comandos están disponibles en `feature/transactions-tests`
+y estarán disponibles en la rama integrada cuando se incorpore su PR:
+
+```bash
+npm run test:unit
+npm run test:integration
+npm run test:all
+```
+
+Crear una base local independiente llamada `viagem_integration_test`,
+aplicar los scripts 000 a 006 en orden y configurar `TEST_DATABASE_URL`
+con su conexión local (host localhost o 127.0.0.1, puerto 5432).
+No utilizar credenciales ni bases de producción. Las pruebas verifican
+el destino y eliminan los datos de prueba que crean.
+
+### Pruebas funcionales de correo
+
+Se confirmó localmente la recepción real de las seis clases de
+notificaciones utilizando identidades verificadas en SES.
+También se verificó un depósito de 300 USD para un usuario con correo
+no verificado: el saldo pasó de 1.000 a 1.300 USD y el historial conservó
+ambos movimientos. Queda pendiente confirmar el rechazo de SES en los
+logs del servidor; esta prueba todavía no demuestra por sí sola un
+fallo efectivo del proveedor.
 
 ## Despliegue
 
@@ -668,6 +766,30 @@ desde Railway.
 Antes de desplegar una versión que requiera cambios
 en el esquema de datos, se deben aplicar las
 migraciones correspondientes.
+
+### Configuración de Amazon SES en Railway
+
+En el servicio del backend, configurar las cinco variables de SES
+indicadas en la sección de variables de entorno. Utilizar la región
+`eu-north-1`, el remitente verificado y las credenciales IAM autorizadas.
+Habilitar `EMAIL_NOTIFICATIONS_ENABLED=true` cuando la configuración
+esté lista. No añadir estas credenciales al frontend ni al repositorio.
+
+La configuración y las pruebas de envío en producción siguen pendientes.
+
+### Limitaciones conocidas
+
+- SES está en Sandbox: hasta 200 correos por 24 horas y un correo por
+  segundo, según la cuota configurada; los destinatarios deben estar
+  verificados, salvo las excepciones admitidas por AWS.
+- La cola de notificaciones reside en memoria y no garantiza entrega.
+- El historial obtiene el total y la página mediante consultas separadas;
+  operaciones concurrentes pueden modificar los resultados entre ambas.
+- Las operaciones no incorporan claves de idempotencia.
+- Las rutas de cotización son públicas en la implementación actual;
+  queda pendiente alinear este comportamiento con el contrato de API.
+- Queda pendiente revisar los límites monetarios y la precisión de los
+  importes extremos, así como las alertas moderadas de dependencias.
 
 ## Control de versiones
 
@@ -704,11 +826,16 @@ colaborativo.
 - [x] Validación de fondos.
 - [x] Atomicidad de operaciones financieras.
 - [x] Documentación Swagger.
+- [x] Integración con Amazon SES en desarrollo local.
+- [x] Seis tipos de notificaciones comprobados con correos reales.
+- [x] 30 pruebas unitarias del módulo de correo y notificaciones.
 
 ### Pendientes de integración y verificación final
 
 - [ ] Integración de las pruebas financieras automatizadas.
-- [ ] Notificaciones por correo electrónico mediante AWS SES.
+- [ ] Integración de la rama de notificaciones y ejecución conjunta de pruebas.
+- [ ] Confirmación del rechazo de SES en los logs.
+- [ ] Configuración y verificación de Amazon SES en Railway.
 - [ ] Verificación de migraciones en producción.
 - [ ] Verificación del despliegue final.
 - [ ] Pruebas completas de integración con el frontend.
@@ -721,4 +848,6 @@ Proyecto Final — Full Stack Developer — Henry.
 VIAGEM es una aplicación académica de simulación
 financiera. No administra dinero real ni ejecuta
 operaciones financieras reales.
+
+
 
