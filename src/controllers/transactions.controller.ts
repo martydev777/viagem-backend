@@ -6,6 +6,7 @@ import {
   transfer,
   getTransactions,
 } from "../services/transactions.service";
+import { notifyTransaction } from "../services/notifications.service";
 
 const VALID_CURRENCIES = ["ARS", "USD", "EUR"];
 
@@ -82,6 +83,9 @@ export async function createDeposit(
       currency,
       String(amount)
     );
+
+    // Notificar después de confirmar la operación financiera.
+    void notifyTransaction(req.userId, result.transaction);
 
     return res.status(201).json(result);
 
@@ -165,6 +169,9 @@ export async function createExchange(
       String(amount),
       String(rate)
     );
+
+    // Notificar después de confirmar la operación financiera.
+    void notifyTransaction(req.userId, result.transaction);
 
     return res.status(201).json(result);
 
@@ -271,6 +278,9 @@ export async function createTransfer(
       currency,
       String(amount)
     );
+
+    // Notificar después de confirmar la operación financiera.
+    void notifyTransaction(req.userId, result.transaction);
 
     return res.status(201).json(result);
 
@@ -435,4 +445,6 @@ export async function listTransactions(
     });
   }
 }
+
+
 
