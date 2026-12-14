@@ -6,12 +6,17 @@ VIAGEM es una aplicación de billetera multidivisa simulada,
 diseñada para viajeros que necesitan gestionar diferentes
 monedas desde una única plataforma.
 
-El backend se encarga de gestionar la lógica de negocio,
-la comunicación con la base de datos y los servicios
-consumidos por el frontend mediante una API REST.
+Permite administrar saldos en ARS, USD y EUR, realizar
+depósitos simulados, comprar y vender divisas, intercambiar
+monedas, transferir fondos entre usuarios y consultar
+el historial de movimientos. También envía notificaciones por correo
+electrónico después de confirmar operaciones financieras.
 
-Este proyecto forma parte del Proyecto Final de la carrera
-Full Stack Developer de Henry.
+El backend gestiona la lógica de negocio, la persistencia
+de datos, la autenticación y la comunicación con el frontend
+mediante una API REST.
+
+Proyecto Final — Full Stack Developer — Henry.
 
 ## Tecnologías utilizadas
 
@@ -20,13 +25,18 @@ Full Stack Developer de Henry.
 - TypeScript
 - PostgreSQL
 - Railway
-- Swagger / OpenAPI
+- Swagger / OpenAPI 3.0
 - Git y GitHub
 - dotenv
 - CORS
 - bcrypt
 - JSON Web Token (JWT)
 - node-postgres (pg)
+- Vitest
+- Frankfurter API
+- ExchangeRate-API
+- Amazon Simple Email Service (SES)
+- AWS SDK para JavaScript v3 (`@aws-sdk/client-ses`)
 
 ## Instalación
 
@@ -45,7 +55,7 @@ cd viagem-backend
 Instalar las dependencias:
 
 ```bash
-npm install
+npm ci
 ```
 
 ## Variables de entorno
@@ -58,6 +68,11 @@ PORT=3000
 DATABASE_URL=
 JWT_SECRET=
 JWT_EXPIRES_IN=1h
+AWS_REGION=eu-north-1
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+SES_FROM_EMAIL=
+EMAIL_NOTIFICATIONS_ENABLED=false
 ```
 
 | Variable | Descripción |
@@ -66,9 +81,100 @@ JWT_EXPIRES_IN=1h
 | DATABASE_URL | Cadena de conexión a PostgreSQL. |
 | JWT_SECRET | Clave secreta para firmar los tokens JWT. |
 | JWT_EXPIRES_IN | Tiempo de expiración del token. |
+| AWS_REGION | Región de Amazon SES. |
+| AWS_ACCESS_KEY_ID | Identificador de la clave de acceso IAM. |
+| AWS_SECRET_ACCESS_KEY | Clave secreta de acceso IAM. |
+| SES_FROM_EMAIL | Remitente verificado en SES. |
+| EMAIL_NOTIFICATIONS_ENABLED | Habilita las notificaciones cuando vale `true`. |
 
 Las credenciales y claves secretas no deben compartirse
 públicamente ni subirse al repositorio.
+
+Para el desarrollo local se recomienda utilizar una base
+de datos independiente de la base de producción.
+
+## Configuración de la base de datos
+
+El proyecto utiliza PostgreSQL.
+
+Los scripts SQL se encuentran en el directorio
+`src/database/`.
+
+Para configurar una base de datos nueva, ejecutar los
+scripts en el siguiente orden:
+
+| Orden | Archivo | Finalidad |
+| --- | --- | --- |
+| 000 | 000_create_users.sql | Creación de usuarios. |
+| 001 | 001_create_wallets.sql | Creación de billeteras. |
+| 002 | 002_create_balances.sql | Creación de saldos. |
+| 003 | 003_create_transactions.sql | Creación de movimientos. |
+| 004 | 004_create_indexes.sql | Índices de historial. |
+| 005 | 005_backfill_wallets.sql | Inicialización de billeteras de usuarios existentes. |
+| 006 | 006_support_transfers.sql | Incorporación de transferencias entre usuarios. |
+
+### Ejecución mediante PostgreSQL
+
+Conectarse a la base de datos correspondiente utilizando
+psql y ejecutar los scripts desde la raíz del repositorio:
+
+```sql
+\set ON_ERROR_STOP on
+\i src/database/000_create_users.sql
+\i src/database/001_create_wallets.sql
+\i src/database/002_create_balances.sql
+\i src/database/003_create_transactions.sql
+\i src/database/004_create_indexes.sql
+\i src/database/005_backfill_wallets.sql
+\i src/database/006_support_transfers.sql
+```
+
+### Actualización de bases de datos existentes
+
+Si la base de datos ya contiene las tablas principales,
+no es necesario volver a ejecutar todos los scripts.
+
+Se deben identificar y ejecutar únicamente las migraciones
+pendientes, respetando su orden.
+
+La migración 005 inicializa las billeteras, los saldos y
+los depósitos iniciales de las cuentas existentes según
+las condiciones definidas en el script.
+
+La migración 006 incorpora:
+
+- La columna counterparty_wallet_id.
+- La columna transfer_id.
+- Los tipos transfer_sent y transfer_received.
+- Restricciones de integridad para transferencias.
+- Un índice único para evitar movimientos duplicados
+  de una misma transferencia.
+
+La migración 006 debe ejecutarse una sola vez.
+
+### Solución de problemas
+
+Si GET /transactions devuelve el siguiente error:
+
+```text
+column t.counterparty_wallet_id does not exist
+```
+
+Verificar que la migración 006 se haya ejecutado en la
+misma base de datos utilizada por el backend.
+
+Para comprobar las columnas disponibles:
+
+```sql
+SELECT column_name
+FROM information_schema.columns
+WHERE table_schema = 'public'
+  AND table_name = 'transactions';
+```
+
+Antes de aplicar migraciones en producción, verificar
+el esquema existente, revisar los datos y realizar
+una copia de seguridad.
 
 ## Ejecución del proyecto
 
@@ -90,34 +196,51 @@ npm run build
 npm start
 ```
 
+### Pruebas automatizadas
+
+```bash
+npm test
+```
+
 ## Arquitectura del backend
 
 El backend utiliza una arquitectura modular que separa
 las responsabilidades de cada componente.
 
+```text
+src/
+├── config/
+├── controllers/
+├── database/
+├── middlewares/
+├── routes/
+├── services/
+├── utils/
+├── app.ts
+└── index.ts
+```
+
 - Routes: definición de endpoints.
-- Controllers: gestión de solicitudes y respuestas HTTP.
+- Controllers: validación de solicitudes y respuestas HTTP.
 - Services: lógica de negocio y acceso a datos.
 - Middlewares: autenticación y protección de rutas.
-- Config: configuración de la base de datos y Swagger.
-- Utils: funciones auxiliares para contraseñas y tokens.
-- Database: scripts SQL de creación del modelo relacional.
+- Config: configuración de PostgreSQL, Swagger y Amazon SES.
+- Utils: funciones auxiliares y cálculos monetarios.
+- Database: scripts SQL y migraciones.
 
-Esta organización facilita el mantenimiento, la escalabilidad
-y la incorporación de nuevas funcionalidades.
+Esta organización facilita el mantenimiento, las pruebas
+automatizadas y la incorporación de nuevas funcionalidades.
 
-## Base de datos
+## Modelo de datos
 
-El proyecto utiliza PostgreSQL, alojado en Railway.
-
-### Tablas
+### Tablas principales
 
 | Tabla | Descripción |
 | --- | --- |
 | users | Información y credenciales de los usuarios. |
 | wallets | Billeteras asociadas a los usuarios. |
 | balances | Saldos disponibles por moneda. |
-| transactions | Registro de movimientos y conversiones. |
+| transactions | Historial de operaciones financieras. |
 
 ### Relaciones
 
@@ -126,6 +249,7 @@ El proyecto utiliza PostgreSQL, alojado en Railway.
 - Una billetera puede tener múltiples saldos.
 - Una billetera puede tener múltiples transacciones.
 - Cada moneda es única dentro de una misma billetera.
+- Una transferencia relaciona dos billeteras.
 
 ### Modelo relacional
 
@@ -139,95 +263,150 @@ wallets
   |--- 1:N --- balances
   |
   |--- 1:N --- transactions
+                  |
+                  | counterparty_wallet_id
+                  |
+                  +--- wallets
 ```
 
-### Decisiones de diseño
+## Funcionalidades
 
-#### PostgreSQL como base de datos
+### Registro y autenticación
 
-Se eligió PostgreSQL por su capacidad para gestionar
-datos relacionales, garantizar la integridad de la
-información y soportar operaciones transaccionales.
+Al registrarse, cada usuario obtiene automáticamente
+una billetera con los siguientes saldos iniciales:
 
-Estas características son especialmente importantes
-en una aplicación que administra saldos y movimientos
-monetarios simulados.
+| Moneda | Saldo inicial |
+| --- | ---: |
+| ARS | 0 |
+| USD | 1000 |
+| EUR | 0 |
 
-#### Separación entre users y wallets
+El depósito inicial de USD 1000 es simulado y queda
+registrado en el historial de movimientos.
 
-La separación permite distinguir los datos personales
-del usuario de la información asociada a su billetera.
+La creación del usuario, su billetera, los saldos y
+el depósito inicial se realiza dentro de una misma
+transacción de PostgreSQL.
 
-Actualmente, la restricción UNIQUE sobre user_id garantiza
-una única billetera por usuario. El modelo permite plantear
-una futura ampliación a múltiples billeteras mediante
-la modificación de esta restricción.
+### Depósitos
 
-#### Balances independientes por moneda
+Permiten incrementar el saldo de una moneda admitida
+y registrar el movimiento correspondiente.
 
-Cada saldo se almacena en una fila independiente,
-asociada a una billetera y una moneda.
+Se valida que el importe sea positivo y tenga como
+máximo dos decimales.
 
-Esto permite incorporar nuevas monedas sin modificar
-la estructura de la tabla.
+La actualización del saldo y el registro del movimiento
+se realizan de manera atómica.
 
-La restricción UNIQUE (wallet_id, currency) evita
-la existencia de saldos duplicados para una misma moneda
-dentro de una billetera.
+### Cotizaciones
 
-#### Uso de NUMERIC para importes monetarios
+El sistema consulta tasas de cambio mediante:
 
-Se utiliza NUMERIC en lugar de FLOAT para almacenar
-importes y tasas de cambio con precisión decimal.
+- Frankfurter API como proveedor principal.
+- ExchangeRate-API como proveedor de respaldo.
 
-Esto permite evitar los errores de representación
-propios de los tipos de punto flotante.
+Las cotizaciones se almacenan temporalmente en una
+caché en memoria para reducir las consultas externas.
 
-#### Registro de transacciones
+Si el proveedor principal falla, se utiliza el proveedor
+de respaldo.
 
-La tabla transactions está diseñada para registrar
-los depósitos, retiros y conversiones de monedas.
+Si ambos proveedores fallan, se puede utilizar una
+cotización previamente almacenada dentro del período
+de validez establecido.
 
-Su separación de la tabla balances facilita la consulta
-del historial de movimientos y la trazabilidad de
-las operaciones.
+### Conversiones
 
-#### Uso de identificadores UUID
+El sistema admite tres tipos de conversiones:
 
-Las claves primarias utilizan UUID para identificar
-de manera única los registros y facilitar una futura
-escalabilidad del sistema.
+| Operación | Descripción |
+| --- | --- |
+| buy | Compra de moneda extranjera utilizando ARS. |
+| sell | Venta de moneda extranjera para obtener ARS. |
+| swap | Intercambio entre monedas extranjeras. |
 
-#### Integridad de los datos
+Antes de confirmar una conversión, el usuario puede
+consultar una vista previa con la cotización y el
+importe resultante.
 
-El modelo utiliza claves primarias, claves foráneas
-y restricciones UNIQUE, NOT NULL y CHECK.
+Al confirmar la operación, el backend verifica que
+la cotización enviada coincida con la cotización vigente.
 
-Estas restricciones permiten prevenir registros
-duplicados, relaciones inválidas, saldos negativos
-y operaciones con importes incorrectos.
+Si la tasa cambió, responde con HTTP 409 y una nueva
+vista previa, sin modificar los saldos.
 
-#### Índices y rendimiento
+También se verifica que el usuario disponga de fondos
+suficientes para realizar la operación.
 
-Se incorpora un índice compuesto sobre wallet_id
-y created_at en la tabla transactions.
+### Transferencias
 
-Este índice está orientado a optimizar las consultas
-del historial de movimientos por billetera,
-ordenadas desde la transacción más reciente.
+Los usuarios pueden transferir fondos a otras billeteras
+utilizando el correo electrónico del destinatario.
 
-### Scripts SQL
+Se valida:
 
-Los scripts se encuentran en el directorio
-`src/database/`.
+- Existencia del destinatario.
+- Existencia de ambas billeteras.
+- Moneda admitida.
+- Importe positivo.
+- Fondos suficientes.
+- Que el destinatario no sea el propio usuario.
 
-Deben ejecutarse en el siguiente orden:
+Cada transferencia genera dos movimientos:
 
-1. 000_create_users.sql
-2. 001_create_wallets.sql
-3. 002_create_balances.sql
-4. 003_create_transactions.sql
-5. 004_create_indexes.sql
+- transfer_sent: movimiento del emisor.
+- transfer_received: movimiento del destinatario.
+
+Ambos movimientos comparten un identificador transfer_id.
+
+La actualización de ambos saldos y el registro de los
+dos movimientos se realizan dentro de una única
+transacción de PostgreSQL.
+
+### Historial
+
+El usuario autenticado puede consultar exclusivamente
+los movimientos de su propia billetera.
+
+El historial admite:
+
+- Filtro por tipo de operación.
+- Filtro por moneda.
+- Paginación mediante limit y offset.
+- Orden descendente por fecha de creación.
+- Identificación de transferencias enviadas y recibidas.
+
+### Notificaciones por correo electrónico
+
+Amazon SES envía confirmaciones de las siguientes operaciones:
+
+| Operación | Notificación |
+| --- | --- |
+| deposit | Depósito realizado. |
+| buy | Compra de divisas confirmada. |
+| sell | Venta de divisas confirmada. |
+| swap | Conversión realizada. |
+| transfer_sent | Transferencia enviada. |
+| transfer_received | Transferencia recibida. |
+
+En cada transferencia se intenta enviar un correo al emisor y otro
+al receptor, con la misma referencia de transferencia.
+Los mensajes incluyen los datos relevantes de la operación y aclaran
+que los fondos son simulados.
+
+Componentes:
+
+- `src/config/ses.ts`: configuración del cliente SES.
+- `src/services/email.service.ts`: envío mediante AWS SDK y manejo de errores.
+- `src/services/notifications.service.ts`: destinatarios, mensajes y cola de envíos.
+- `src/controllers/transactions.controller.ts`: inicio de las notificaciones después de confirmar las operaciones.
+
+Para habilitar los envíos, configurar las variables de AWS y establecer
+`EMAIL_NOTIFICATIONS_ENABLED=true`. El remitente debe estar verificado
+en la región configurada. El depósito de bienvenida se registra en el
+historial, pero no forma parte de las notificaciones de este módulo.
 
 ## API REST
 
@@ -235,19 +414,23 @@ Deben ejecutarse en el siguiente orden:
 
 | Método | Endpoint | Descripción | Autenticación |
 | --- | --- | --- | --- |
-| GET | /health | Verificar el servidor y la conexión a PostgreSQL. | No |
+| GET | /health | Estado del servidor y PostgreSQL. | No |
 | POST | /auth/register | Registrar un usuario. | No |
-| POST | /auth/login | Iniciar sesión y obtener un token JWT. | No |
-| GET | /auth/me | Obtener los datos del usuario autenticado. | JWT |
+| POST | /auth/login | Iniciar sesión. | No |
+| GET | /auth/me | Consultar usuario autenticado. | JWT |
+| GET | /wallet | Consultar billetera y saldos. | JWT |
+| POST | /wallet/deposit | Realizar un depósito simulado. | JWT |
+| GET | /rates | Consultar una cotización. | No |
+| GET | /rates/preview | Consultar una vista previa. | No |
+| POST | /transactions | Confirmar una conversión. | JWT |
+| GET | /transactions | Consultar historial. | JWT |
+| POST | /transactions/transfer | Transferir fondos. | JWT |
 
 ### Health Check
 
 ```http
 GET /health
 ```
-
-Permite comprobar el estado del servidor y verificar
-la conexión con PostgreSQL.
 
 Respuesta esperada:
 
@@ -258,33 +441,246 @@ Respuesta esperada:
 }
 ```
 
-### Autenticación y seguridad
+### Ejemplo de depósito
 
-El sistema de autenticación utiliza bcrypt para generar
-hashes de las contraseñas antes de almacenarlas
-en la base de datos.
+```http
+POST /wallet/deposit
+Authorization: Bearer <token>
+Content-Type: application/json
+```
 
-Cuando un usuario inicia sesión correctamente,
-el servidor genera un token JWT con tiempo de expiración.
+```json
+{
+  "currency": "USD",
+  "amount": 200
+}
+```
 
-Para acceder a las rutas protegidas, el cliente debe
-enviar el token mediante el encabezado Authorization.
+### Ejemplo de vista previa
+
+```http
+GET /rates/preview?from=USD&to=EUR&amount=100
+```
+
+### Ejemplo de conversión
+
+```http
+POST /transactions
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{
+  "from": "USD",
+  "to": "EUR",
+  "amount": 100,
+  "rate": 0.92
+}
+```
+
+La tasa utilizada en este ejemplo es ilustrativa.
+El cliente debe enviar la tasa obtenida previamente
+desde el endpoint de vista previa.
+
+### Ejemplo de transferencia
+
+```http
+POST /transactions/transfer
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{
+  "recipientEmail": "destinatario@example.com",
+  "currency": "USD",
+  "amount": 100
+}
+```
+
+### Ejemplo de historial
+
+```http
+GET /transactions?operation=deposit&currency=USD&limit=20&offset=0
+Authorization: Bearer <token>
+```
+
+### Contrato de API y persistencia
+
+El formato de respuesta de la API es independiente
+de la representación interna de PostgreSQL.
+
+Por ejemplo, un depósito se almacena utilizando
+from_currency para identificar la moneda depositada.
+
+Sin embargo, para respetar el contrato de API,
+el movimiento se devuelve de la siguiente manera:
+
+```json
+{
+  "operation": "deposit",
+  "from": null,
+  "to": "USD",
+  "amount": 1000,
+  "converted": 1000,
+  "rate": null
+}
+```
+
+Esta transformación permite mantener la compatibilidad
+con el modelo de datos, el depósito inicial y el
+script de inicialización de billeteras existentes.
+
+## Decisiones técnicas
+
+### PostgreSQL
+
+Se utiliza PostgreSQL por su capacidad para gestionar
+datos relacionales, garantizar la integridad de la
+información y ejecutar operaciones transaccionales.
+
+### Separación de usuarios y billeteras
+
+Permite distinguir los datos personales de los usuarios
+de la información asociada a sus fondos.
+
+La restricción UNIQUE sobre user_id garantiza que
+cada usuario tenga como máximo una billetera.
+
+### Balances independientes por moneda
+
+Cada saldo se almacena en una fila independiente.
+
+La restricción UNIQUE (wallet_id, currency) evita
+la duplicación de saldos para una misma moneda.
+
+### Precisión monetaria
+
+Los importes se almacenan utilizando NUMERIC(18,2)
+y las tasas de cambio mediante NUMERIC(20,10).
+
+Se utiliza BigInt para realizar los cálculos de
+conversión con aritmética entera escalada y aplicar
+redondeo half-up a dos decimales.
+
+Esto reduce los errores asociados a la aritmética
+de punto flotante durante las conversiones.
+
+### Atomicidad
+
+Las operaciones financieras utilizan transacciones SQL
+mediante BEGIN, COMMIT y ROLLBACK.
+
+Si alguna consulta falla, se revierten los cambios
+realizados dentro de la transacción.
+
+Esto evita que se actualice un saldo sin registrar
+su movimiento correspondiente.
+
+### Control de concurrencia
+
+Se utilizan bloqueos de filas mediante FOR NO KEY UPDATE
+para coordinar las operaciones sobre una misma billetera.
+
+Las transferencias bloquean las billeteras siguiendo
+un orden consistente para reducir el riesgo de deadlocks.
+
+Los débitos también incluyen una condición SQL que
+verifica la disponibilidad de fondos.
+
+### Trazabilidad
+
+Los movimientos financieros se almacenan en una tabla
+independiente de los saldos.
+
+No se exponen endpoints para editar o eliminar
+transacciones financieras.
+
+Las transferencias conservan un identificador compartido
+que permite relacionar los movimientos de ambas billeteras.
+
+### Identificadores UUID
+
+Las claves primarias utilizan UUID para identificar
+de manera única los registros.
+
+### Integridad de los datos
+
+Se utilizan:
+
+- Claves primarias.
+- Claves foráneas.
+- Restricciones UNIQUE.
+- Restricciones NOT NULL.
+- Restricciones CHECK.
+
+Estas restricciones permiten prevenir relaciones
+inválidas, registros duplicados, saldos negativos
+e importes incorrectos.
+
+### Índices
+
+Se utiliza un índice compuesto sobre wallet_id y
+created_at para optimizar las consultas del historial.
+
+También se utiliza un índice único sobre transfer_id
+y type para evitar movimientos duplicados de una
+misma transferencia.
+
+### Desacoplamiento de las notificaciones
+
+Las notificaciones se inician después del COMMIT de la operación financiera.
+El controlador no espera a que termine el envío para responder al cliente.
+Los errores de SES se gestionan de manera independiente y no deben revertir
+los movimientos ya confirmados en PostgreSQL.
+
+Se utiliza una cola en memoria con una espera de 1.100 ms después de cada
+intento de envío para respetar el límite de frecuencia del Sandbox en una
+única instancia del backend. El cliente SES tiene un máximo de tres
+intentos configurado y cada llamada dispone de una señal de cancelación
+por tiempo de espera de 10 segundos.
+
+La cola no es persistente ni compartida entre instancias. No garantiza
+la entrega, la recuperación tras reinicios ni el reenvío posterior de
+notificaciones fallidas.
+
+## Seguridad
+
+Las contraseñas se almacenan mediante hashes generados
+con bcrypt.
+
+El inicio de sesión genera un token JWT con tiempo
+de expiración.
+
+Las rutas protegidas requieren el encabezado:
 
 ```http
 Authorization: Bearer <token>
 ```
 
 El middleware de autenticación verifica la validez
-del token antes de permitir el acceso a los recursos
-protegidos.
+del token antes de permitir el acceso.
 
-Las consultas a PostgreSQL utilizan parámetros para
-reducir el riesgo de inyección SQL.
+Las operaciones financieras identifican al usuario
+mediante el token y no mediante un identificador
+enviado por el cliente.
+
+Las consultas SQL utilizan parámetros para reducir
+el riesgo de inyección SQL.
+
+Las credenciales se administran mediante variables
+de entorno.
+
+Para Amazon SES se utiliza un usuario IAM específico con permisos
+limitados a `ses:SendEmail` desde la identidad autorizada. Las claves
+se almacenan en variables de entorno y nunca en el repositorio.
+Se recomienda rotar o eliminar las claves cuando dejen de utilizarse.
 
 ## Documentación de la API
 
-La documentación se realiza mediante Swagger
-y OpenAPI 3.0.
+La documentación interactiva utiliza Swagger y
+OpenAPI 3.0.
 
 Entorno local:
 
@@ -294,23 +690,106 @@ Entorno de producción:
 
 https://viagem-backend-production.up.railway.app/api-docs
 
-Swagger permite consultar y probar los endpoints
-disponibles sin depender del frontend.
+Swagger permite consultar los endpoints, revisar
+los parámetros y probar las operaciones sin depender
+del frontend.
+
+## Testing
+
+El proyecto utiliza Vitest para automatizar las pruebas.
+
+```bash
+npm test
+npm run build
+```
+
+### Resultados de las ramas de desarrollo
+
+| Rama | Pruebas unitarias | Pruebas de integración |
+| --- | ---: | ---: |
+| `feature/transactions-tests` | 179 | 23 |
+| `feature/email-notifications` | 50 | — |
+
+Las ramas comparten 20 pruebas de base. El total esperado al integrarlas
+es de 232 pruebas distintas (209 unitarias y 23 de integración), pendiente
+de ejecución conjunta.
+
+Las pruebas cubren autenticación, contraseñas, cotizaciones, respaldo,
+caché, cálculos monetarios, depósitos, conversiones, transferencias,
+historial, validaciones, controladores y manejo de errores.
+
+El módulo SES incorpora 10 pruebas del servicio de correo y 20 del
+servicio de notificaciones. Utiliza mocks y temporizadores simulados,
+sin enviar correos reales. Las pruebas financieras desactivan los envíos.
+
+### Pruebas de integración con PostgreSQL
+
+Los siguientes comandos están disponibles en `feature/transactions-tests`
+y estarán disponibles en la rama integrada cuando se incorpore su PR:
+
+```bash
+npm run test:unit
+npm run test:integration
+npm run test:all
+```
+
+Crear una base local independiente llamada `viagem_integration_test`,
+aplicar los scripts 000 a 006 en orden y configurar `TEST_DATABASE_URL`
+con su conexión local (host localhost o 127.0.0.1, puerto 5432).
+No utilizar credenciales ni bases de producción. Las pruebas verifican
+el destino y eliminan los datos de prueba que crean.
+
+### Pruebas funcionales de correo
+
+Se confirmó localmente la recepción real de las seis clases de
+notificaciones utilizando identidades verificadas en SES.
+También se verificó un depósito de 300 USD para un usuario con correo
+no verificado: el saldo pasó de 1.000 a 1.300 USD y el historial conservó
+ambos movimientos. Queda pendiente confirmar el rechazo de SES en los
+logs del servidor; esta prueba todavía no demuestra por sí sola un
+fallo efectivo del proveedor.
 
 ## Despliegue
 
-El backend y la base de datos están alojados en Railway
+El backend y PostgreSQL están alojados en Railway
 como servicios independientes.
 
 URL pública del backend:
 
 https://viagem-backend-production.up.railway.app
 
-El servicio del backend está vinculado a la rama main
-del repositorio de GitHub.
+El servicio del backend está vinculado a la rama main.
 
 Las variables de entorno de producción se administran
 desde Railway.
+
+Antes de desplegar una versión que requiera cambios
+en el esquema de datos, se deben aplicar las
+migraciones correspondientes.
+
+### Configuración de Amazon SES en Railway
+
+En el servicio del backend, configurar las cinco variables de SES
+indicadas en la sección de variables de entorno. Utilizar la región
+`eu-north-1`, el remitente verificado y las credenciales IAM autorizadas.
+Habilitar `EMAIL_NOTIFICATIONS_ENABLED=true` cuando la configuración
+esté lista. No añadir estas credenciales al frontend ni al repositorio.
+
+La configuración y las pruebas de envío en producción siguen pendientes.
+
+### Limitaciones conocidas
+
+- SES está en Sandbox: hasta 200 correos por 24 horas y un correo por
+  segundo, según la cuota configurada; los destinatarios deben estar
+  verificados, salvo las excepciones admitidas por AWS.
+- La cola de notificaciones reside en memoria y no garantiza entrega.
+- El historial obtiene el total y la página mediante consultas separadas;
+  operaciones concurrentes pueden modificar los resultados entre ambas.
+- Las operaciones no incorporan claves de idempotencia.
+- Las rutas de cotización son públicas en la implementación actual;
+  queda pendiente alinear este comportamiento con el contrato de API.
+- Queda pendiente revisar los límites monetarios y la precisión de los
+  importes extremos, así como las alertas moderadas de dependencias.
 
 ## Control de versiones
 
@@ -324,36 +803,51 @@ colaborativo.
 
 ## Estado del proyecto
 
-### Funcionalidades implementadas — Demo 1
+### Funcionalidades implementadas en el código
 
-- [x] Configuración del servidor Express.
+- [x] Servidor Express con TypeScript.
 - [x] Conexión con PostgreSQL.
-- [x] Modelo relacional de la base de datos.
-- [x] Scripts SQL de creación de tablas.
-- [x] Verificación de conexión mediante Health Check.
-- [x] Registro de usuarios.
-- [x] Inicio de sesión.
-- [x] Hashing de contraseñas mediante bcrypt.
-- [x] Generación y validación de tokens JWT.
-- [x] Protección de rutas mediante middleware.
-- [x] Consulta del usuario autenticado.
-- [x] Documentación interactiva con Swagger.
-- [x] Despliegue del backend en Railway.
+- [x] Modelo relacional.
+- [x] Registro e inicio de sesión.
+- [x] Autenticación mediante JWT.
+- [x] Creación automática de billeteras.
+- [x] Saldos multidivisa.
+- [x] Depósito inicial simulado.
+- [x] Depósitos adicionales.
+- [x] Cotizaciones con proveedor de respaldo.
+- [x] Caché de cotizaciones.
+- [x] Vista previa de conversiones.
+- [x] Compra y venta de divisas.
+- [x] Intercambio de monedas.
+- [x] Transferencias entre usuarios.
+- [x] Historial de movimientos.
+- [x] Filtros y paginación.
+- [x] Control de cotización.
+- [x] Validación de fondos.
+- [x] Atomicidad de operaciones financieras.
+- [x] Documentación Swagger.
+- [x] Integración con Amazon SES en desarrollo local.
+- [x] Seis tipos de notificaciones comprobados con correos reales.
+- [x] 30 pruebas unitarias del módulo de correo y notificaciones.
 
-### Funcionalidades pendientes
+### Pendientes de integración y verificación final
 
-- [ ] Verificación de la integración con el frontend.
-- [ ] Creación automática de billeteras.
-- [ ] Gestión de balances multidivisa.
-- [ ] Consulta de saldos.
-- [ ] Depósitos y retiros simulados.
-- [ ] Conversión de monedas.
-- [ ] Historial de transacciones.
-- [ ] Filtros de movimientos.
-- [ ] Ampliación de las pruebas automatizadas.
-- [ ] Revisión de seguridad de las dependencias.
+- [ ] Integración de las pruebas financieras automatizadas.
+- [ ] Integración de la rama de notificaciones y ejecución conjunta de pruebas.
+- [ ] Confirmación del rechazo de SES en los logs.
+- [ ] Configuración y verificación de Amazon SES en Railway.
+- [ ] Verificación de migraciones en producción.
+- [ ] Verificación del despliegue final.
+- [ ] Pruebas completas de integración con el frontend.
+- [ ] Revisión final de seguridad de las dependencias.
 
 ## Proyecto académico
 
 Proyecto Final — Full Stack Developer — Henry.
+
+VIAGEM es una aplicación académica de simulación
+financiera. No administra dinero real ni ejecuta
+operaciones financieras reales.
+
+
 
