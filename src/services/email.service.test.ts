@@ -7,31 +7,29 @@ import {
   afterEach,
 } from "vitest";
 
-import sesClient from "../config/ses";
 import { sendEmail } from "./email.service";
 
-vi.mock("../config/ses", () => ({
-  default: {
-    send: vi.fn(),
-  },
-}));
+const fetchMock = vi.fn<typeof fetch>();
 
-const sendMock = vi.mocked(sesClient.send);
+const functionUrl =
+  "https://viagem-frontend.vercel.app/api/send-email";
+
+const functionSecret = "test-secret-viagem";
 
 const emailData = {
   to: "usuario@example.com",
   subject: "VIAGEM - Prueba",
-  text: "Operación realizada correctamente.",
+  text: "OperaciÃ³n realizada correctamente.",
 };
 
-describe("Servicio de correos AWS SES", () => {
+describe("Servicio de correos mediante Vercel Function", () => {
   beforeEach(() => {
     vi.resetAllMocks();
 
-    vi.stubEnv(
-      "SES_FROM_EMAIL",
-      "viagem@example.com"
-    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    vi.stubEnv("EMAIL_FUNCTION_URL", functionUrl);
+    vi.stubEnv("EMAIL_FUNCTION_SECRET", functionSecret);
 
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -40,129 +38,111 @@ describe("Servicio de correos AWS SES", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it("envía un correo correctamente", async () => {
-    sendMock.mockResolvedValue({
-      MessageId: "test-message-123",
-    } as never);
+  it("devuelve true cuando la funciÃ³n responde HTTP 200", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(null, { status: 200 })
+    );
 
     const result = await sendEmail(emailData);
 
     expect(result).toBe(true);
-    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("utiliza el remitente configurado", async () => {
-    sendMock.mockResolvedValue({} as never);
+  it("utiliza la URL configurada y el mÃ©todo POST", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(null, { status: 200 })
+    );
 
     await sendEmail(emailData);
 
-    expect(sendMock).toHaveBeenCalledWith(
+    expect(fetchMock).toHaveBeenCalledWith(
+      functionUrl,
       expect.objectContaining({
-        input: expect.objectContaining({
-          Source: "viagem@example.com",
-        }),
-      }),
-      expect.any(Object)
+        method: "POST",
+      })
     );
   });
 
-  it("utiliza el destinatario correcto", async () => {
-    sendMock.mockResolvedValue({} as never);
+  it("envÃ­a los headers de autenticaciÃ³n y contenido correctos", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(null, { status: 200 })
+    );
 
     await sendEmail(emailData);
 
-    expect(sendMock).toHaveBeenCalledWith(
+    expect(fetchMock).toHaveBeenCalledWith(
+      functionUrl,
       expect.objectContaining({
-        input: expect.objectContaining({
-          Destination: {
-            ToAddresses: ["usuario@example.com"],
-          },
-        }),
-      }),
-      expect.any(Object)
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${functionSecret}`,
+        },
+      })
     );
   });
 
-  it("envía el asunto y contenido correctos", async () => {
-    sendMock.mockResolvedValue({} as never);
+  it("envÃ­a el destinatario, asunto y texto en formato JSON", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(null, { status: 200 })
+    );
 
     await sendEmail(emailData);
 
-    expect(sendMock).toHaveBeenCalledWith(
+    expect(fetchMock).toHaveBeenCalledWith(
+      functionUrl,
       expect.objectContaining({
-        input: expect.objectContaining({
-          Message: {
-            Subject: {
-              Data: emailData.subject,
-              Charset: "UTF-8",
-            },
-            Body: {
-              Text: {
-                Data: emailData.text,
-                Charset: "UTF-8",
-              },
-            },
-          },
-        }),
-      }),
-      expect.any(Object)
+        body: JSON.stringify(emailData),
+      })
     );
   });
 
-  it("no envía correos si falta el remitente", async () => {
-    vi.stubEnv("SES_FROM_EMAIL", "");
+  it("devuelve false si falta la URL de la funciÃ³n", async () => {
+    vi.stubEnv("EMAIL_FUNCTION_URL", "");
 
     const result = await sendEmail(emailData);
 
     expect(result).toBe(false);
-    expect(sendMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("controla una caída de AWS SES", async () => {
-    sendMock.mockRejectedValue(
-      new Error("AWS SES no disponible")
-    );
+  it("devuelve false si falta la clave compartida", async () => {
+    vi.stubEnv("EMAIL_FUNCTION_SECRET", "");
 
     const result = await sendEmail(emailData);
 
     expect(result).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("controla el rechazo de un destinatario", async () => {
-    sendMock.mockRejectedValue(
-      Object.assign(
-        new Error("Destinatario no verificado"),
-        { name: "MessageRejected" }
-      )
-    );
+  it.each([
+    [400, "datos invÃ¡lidos"],
+    [401, "autenticaciÃ³n incorrecta"],
+    [429, "lÃ­mite de solicitudes"],
+    [500, "error interno de Vercel"],
+    [502, "error o rechazo de AWS SES"],
+    [201, "respuesta distinta de HTTP 200"],
+  ])(
+    "devuelve false ante HTTP %i: %s",
+    async (status) => {
+      fetchMock.mockResolvedValue(
+        new Response(null, { status })
+      );
 
-    const result = await sendEmail(emailData);
+      const result = await sendEmail(emailData);
 
-    expect(result).toBe(false);
-  });
+      expect(result).toBe(false);
+      expect(console.error).toHaveBeenCalled();
+    }
+  );
 
-  it("controla errores de permisos", async () => {
-    sendMock.mockRejectedValue(
-      Object.assign(
-        new Error("Acceso denegado"),
-        { name: "AccessDeniedException" }
-      )
-    );
-
-    const result = await sendEmail(emailData);
-
-    expect(result).toBe(false);
-  });
-
-  it("controla errores por límite de envíos", async () => {
-    sendMock.mockRejectedValue(
-      Object.assign(
-        new Error("Límite de envío alcanzado"),
-        { name: "ThrottlingException" }
-      )
+  it("controla errores de conexiÃ³n con la funciÃ³n", async () => {
+    fetchMock.mockRejectedValue(
+      new TypeError("fetch failed")
     );
 
     const result = await sendEmail(emailData);
@@ -171,7 +151,7 @@ describe("Servicio de correos AWS SES", () => {
   });
 
   it("controla errores por tiempo de espera", async () => {
-    sendMock.mockRejectedValue(
+    fetchMock.mockRejectedValue(
       Object.assign(
         new Error("Tiempo de espera agotado"),
         { name: "TimeoutError" }
@@ -181,5 +161,25 @@ describe("Servicio de correos AWS SES", () => {
     const result = await sendEmail(emailData);
 
     expect(result).toBe(false);
+  });
+
+  it("configura un lÃ­mite de espera y rechaza redirecciones", async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+
+    fetchMock.mockResolvedValue(
+      new Response(null, { status: 200 })
+    );
+
+    await sendEmail(emailData);
+
+    expect(timeoutSpy).toHaveBeenCalledWith(10000);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      functionUrl,
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+        redirect: "error",
+      })
+    );
   });
 });

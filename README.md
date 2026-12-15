@@ -36,7 +36,8 @@ Proyecto Final — Full Stack Developer — Henry.
 - Frankfurter API
 - ExchangeRate-API
 - Amazon Simple Email Service (SES)
-- AWS SDK para JavaScript v3 (`@aws-sdk/client-ses`)
+- Vercel Functions (servicio externo de correo)
+- AWS SDK para JavaScript v3 (`@aws-sdk/client-ses`, utilizado en la Vercel Function, no en el backend)
 
 ## Instalación
 
@@ -68,10 +69,8 @@ PORT=3000
 DATABASE_URL=
 JWT_SECRET=
 JWT_EXPIRES_IN=1h
-AWS_REGION=eu-north-1
-AWS_ACCESS_KEY_ID=
-AWS_SECRET_ACCESS_KEY=
-SES_FROM_EMAIL=
+EMAIL_FUNCTION_URL=https://viagem-frontend.vercel.app/api/send-email
+EMAIL_FUNCTION_SECRET=
 EMAIL_NOTIFICATIONS_ENABLED=false
 ```
 
@@ -81,10 +80,8 @@ EMAIL_NOTIFICATIONS_ENABLED=false
 | DATABASE_URL | Cadena de conexión a PostgreSQL. |
 | JWT_SECRET | Clave secreta para firmar los tokens JWT. |
 | JWT_EXPIRES_IN | Tiempo de expiración del token. |
-| AWS_REGION | Región de Amazon SES. |
-| AWS_ACCESS_KEY_ID | Identificador de la clave de acceso IAM. |
-| AWS_SECRET_ACCESS_KEY | Clave secreta de acceso IAM. |
-| SES_FROM_EMAIL | Remitente verificado en SES. |
+| EMAIL_FUNCTION_URL | URL de la Vercel Function de correo. |
+| EMAIL_FUNCTION_SECRET | Clave compartida entre Railway y Vercel. |
 | EMAIL_NOTIFICATIONS_ENABLED | Habilita las notificaciones cuando vale `true`. |
 
 Las credenciales y claves secretas no deben compartirse
@@ -224,7 +221,7 @@ src/
 - Controllers: validación de solicitudes y respuestas HTTP.
 - Services: lógica de negocio y acceso a datos.
 - Middlewares: autenticación y protección de rutas.
-- Config: configuración de PostgreSQL, Swagger y Amazon SES.
+- Config: configuración de PostgreSQL y Swagger.
 - Utils: funciones auxiliares y cálculos monetarios.
 - Database: scripts SQL y migraciones.
 
@@ -380,7 +377,7 @@ El historial admite:
 
 ### Notificaciones por correo electrónico
 
-Amazon SES envía confirmaciones de las siguientes operaciones:
+El backend solicita a una Vercel Function el envío mediante Amazon SES de las confirmaciones de las siguientes operaciones:
 
 | Operación | Notificación |
 | --- | --- |
@@ -398,15 +395,27 @@ que los fondos son simulados.
 
 Componentes:
 
-- `src/config/ses.ts`: configuración del cliente SES.
-- `src/services/email.service.ts`: envío mediante AWS SDK y manejo de errores.
+- `src/services/email.service.ts`: petición HTTP autenticada a la Vercel Function y manejo de errores.
 - `src/services/notifications.service.ts`: destinatarios, mensajes y cola de envíos.
 - `src/controllers/transactions.controller.ts`: inicio de las notificaciones después de confirmar las operaciones.
 
-Para habilitar los envíos, configurar las variables de AWS y establecer
-`EMAIL_NOTIFICATIONS_ENABLED=true`. El remitente debe estar verificado
-en la región configurada. El depósito de bienvenida se registra en el
-historial, pero no forma parte de las notificaciones de este módulo.
+Flujo de envío:
+
+```text
+Backend (Railway) → Vercel Function → Amazon SES → destinatario
+```
+
+El servicio realiza un POST a `EMAIL_FUNCTION_URL` con el encabezado
+`Authorization: Bearer <EMAIL_FUNCTION_SECRET>` y el cuerpo JSON
+`{ "to": "usuario@example.com", "subject": "VIAGEM", "text": "Confirmación" }`.
+Solo HTTP 200 devuelve `true` (SES aceptó el envío); cualquier otro estado,
+error de conexión o timeout devuelve `false`.
+
+Para habilitar los envíos, configurar la URL y la clave compartida y establecer
+`EMAIL_NOTIFICATIONS_ENABLED=true`. Las credenciales de AWS se configuran
+exclusivamente en el entorno de servidor de Vercel. El remitente debe estar
+verificado en SES. El depósito de bienvenida se registra en el historial,
+pero no forma parte de las notificaciones de este módulo.
 
 ## API REST
 
@@ -632,14 +641,14 @@ misma transferencia.
 
 Las notificaciones se inician después del COMMIT de la operación financiera.
 El controlador no espera a que termine el envío para responder al cliente.
-Los errores de SES se gestionan de manera independiente y no deben revertir
+Los errores de la Vercel Function o de SES se gestionan de manera independiente y no deben revertir
 los movimientos ya confirmados en PostgreSQL.
 
 Se utiliza una cola en memoria con una espera de 1.100 ms después de cada
 intento de envío para respetar el límite de frecuencia del Sandbox en una
-única instancia del backend. El cliente SES tiene un máximo de tres
-intentos configurado y cada llamada dispone de una señal de cancelación
-por tiempo de espera de 10 segundos.
+única instancia del backend. Cada petición HTTP a la Vercel Function
+dispone de una señal de cancelación por tiempo de espera de 10 segundos
+y rechaza redirecciones. El backend no reintenta automáticamente el envío.
 
 La cola no es persistente ni compartida entre instancias. No garantiza
 la entrega, la recuperación tras reinicios ni el reenvío posterior de
@@ -674,8 +683,11 @@ de entorno.
 
 Para Amazon SES se utiliza un usuario IAM específico con permisos
 limitados a `ses:SendEmail` desde la identidad autorizada. Las claves
-se almacenan en variables de entorno y nunca en el repositorio.
-Se recomienda rotar o eliminar las claves cuando dejen de utilizarse.
+se almacenan exclusivamente en las variables de servidor de Vercel,
+nunca en el repositorio ni en variables públicas con prefijo `VITE_`.
+La comunicación entre Railway y Vercel utiliza HTTPS y una clave compartida
+independiente del JWT. Se recomienda rotar o eliminar las claves cuando
+dejen de utilizarse.
 
 ## Documentación de la API
 
@@ -703,29 +715,29 @@ npm test
 npm run build
 ```
 
-### Resultados de las ramas de desarrollo
+### Resultados de las pruebas
 
-| Rama | Pruebas unitarias | Pruebas de integración |
-| --- | ---: | ---: |
-| `feature/transactions-tests` | 179 | 23 |
-| `feature/email-notifications` | 50 | — |
+| Tipo | Cantidad | Estado |
+| --- | ---: | --- |
+| Unitarias | 214 | Aprobadas (10 archivos) |
+| Integración con PostgreSQL | 23 | Aprobadas antes de la adaptación; pendiente repetir |
+| Total previsto | 237 | Pendiente verificación conjunta |
 
-Las ramas comparten 20 pruebas de base. El total esperado al integrarlas
-es de 232 pruebas distintas (209 unitarias y 23 de integración), pendiente
-de ejecución conjunta.
+La compilación con `npm run build` finalizó correctamente después de retirar
+el SDK de AWS del backend.
 
 Las pruebas cubren autenticación, contraseñas, cotizaciones, respaldo,
 caché, cálculos monetarios, depósitos, conversiones, transferencias,
 historial, validaciones, controladores y manejo de errores.
 
-El módulo SES incorpora 10 pruebas del servicio de correo y 20 del
-servicio de notificaciones. Utiliza mocks y temporizadores simulados,
-sin enviar correos reales. Las pruebas financieras desactivan los envíos.
+El módulo de correo incorpora 15 pruebas del servicio HTTP y 20 del
+servicio de notificaciones. Utiliza mocks de fetch y temporizadores
+simulados, sin enviar correos reales. Las pruebas financieras desactivan
+los envíos.
 
 ### Pruebas de integración con PostgreSQL
 
-Los siguientes comandos están disponibles en `feature/transactions-tests`
-y estarán disponibles en la rama integrada cuando se incorpore su PR:
+Los siguientes comandos están disponibles en el proyecto:
 
 ```bash
 npm run test:unit
@@ -741,13 +753,16 @@ el destino y eliminan los datos de prueba que crean.
 
 ### Pruebas funcionales de correo
 
-Se confirmó localmente la recepción real de las seis clases de
-notificaciones utilizando identidades verificadas en SES.
-También se verificó un depósito de 300 USD para un usuario con correo
-no verificado: el saldo pasó de 1.000 a 1.300 USD y el historial conservó
-ambos movimientos. Queda pendiente confirmar el rechazo de SES en los
-logs del servidor; esta prueba todavía no demuestra por sí sola un
-fallo efectivo del proveedor.
+En la implementación anterior (backend → SES) se confirmó localmente la
+recepción real de las seis clases de notificaciones utilizando identidades
+verificadas en SES. También se verificó que un depósito de 300 USD para un
+usuario no verificado actualizó el saldo y el historial; no se confirmó
+el rechazo del proveedor en los logs.
+
+La nueva implementación (backend → Vercel Function → SES) cuenta con
+15 pruebas unitarias aprobadas del servicio HTTP. La recepción real y
+el manejo de un rechazo efectivo mediante esta arquitectura quedan
+pendientes hasta el despliegue coordinado de la función y el backend.
 
 ## Despliegue
 
@@ -767,13 +782,39 @@ Antes de desplegar una versión que requiera cambios
 en el esquema de datos, se deben aplicar las
 migraciones correspondientes.
 
-### Configuración de Amazon SES en Railway
+### Configuración de notificaciones en producción
 
-En el servicio del backend, configurar las cinco variables de SES
-indicadas en la sección de variables de entorno. Utilizar la región
-`eu-north-1`, el remitente verificado y las credenciales IAM autorizadas.
-Habilitar `EMAIL_NOTIFICATIONS_ENABLED=true` cuando la configuración
-esté lista. No añadir estas credenciales al frontend ni al repositorio.
+**Railway (backend):**
+
+```env
+EMAIL_FUNCTION_URL=https://viagem-frontend.vercel.app/api/send-email
+EMAIL_FUNCTION_SECRET=
+EMAIL_NOTIFICATIONS_ENABLED=true
+```
+
+**Vercel (variables de servidor de la función):**
+
+```env
+SES_REGION=eu-north-1
+SES_ACCESS_KEY_ID=
+SES_SECRET_ACCESS_KEY=
+SES_FROM_EMAIL=
+EMAIL_FUNCTION_SECRET=
+```
+
+Generar una clave compartida aleatoria y larga (por ejemplo, 32 bytes
+aleatorios codificados en hexadecimal). Configurar el mismo valor en ambos
+servicios. No compartir secretos por chat ni añadirlos al repositorio.
+No utilizar el prefijo `VITE_` para estas variables. Volver a desplegar
+Vercel después de configurarlas.
+
+Coordinar el despliegue con el equipo: verificar el esquema y aplicar
+solo las migraciones pendientes (005 y 006 si corresponde), desplegar
+la función del frontend y el backend, y comprobar un depósito con una
+identidad de correo verificada en SES. Mantener las notificaciones
+desactivadas hasta que la función y su configuración estén disponibles.
+Retirar las variables antiguas de AWS del backend cuando ya no sean
+necesarias para la versión desplegada.
 
 La configuración y las pruebas de envío en producción siguen pendientes.
 
@@ -826,16 +867,18 @@ colaborativo.
 - [x] Validación de fondos.
 - [x] Atomicidad de operaciones financieras.
 - [x] Documentación Swagger.
-- [x] Integración con Amazon SES en desarrollo local.
-- [x] Seis tipos de notificaciones comprobados con correos reales.
-- [x] 30 pruebas unitarias del módulo de correo y notificaciones.
+- [x] Seis tipos de notificaciones implementados y comprobados con correos reales en la arquitectura anterior.
+- [x] Adaptación del servicio de correo a Vercel Function.
+- [x] 35 pruebas unitarias del módulo de correo y notificaciones.
+- [x] 214 pruebas unitarias aprobadas y compilación correcta.
 
 ### Pendientes de integración y verificación final
 
-- [ ] Integración de las pruebas financieras automatizadas.
-- [ ] Integración de la rama de notificaciones y ejecución conjunta de pruebas.
-- [ ] Confirmación del rechazo de SES en los logs.
-- [ ] Configuración y verificación de Amazon SES en Railway.
+- [x] Integración de las ramas financieras, de pruebas y de notificaciones anteriores en develop.
+- [ ] Repetir las 23 pruebas de integración tras la adaptación.
+- [ ] Integrar el PR de adaptación a Vercel Function.
+- [ ] Configurar las variables de Railway y Vercel.
+- [ ] Verificar el envío real y el manejo de rechazos mediante Vercel Function.
 - [ ] Verificación de migraciones en producción.
 - [ ] Verificación del despliegue final.
 - [ ] Pruebas completas de integración con el frontend.
