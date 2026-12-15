@@ -8,6 +8,7 @@ import swaggerSpec from "./config/swagger";
 import walletRoutes from "./routes/wallet.routes";
 import ratesRoutes from "./routes/rates.routes";
 import transactionsRoutes from "./routes/transactions.routes";
+import chatRoutes from "./routes/chat.routes";
 
 const app = express();
 
@@ -21,6 +22,7 @@ app.use("/auth", authRoutes);
 app.use("/wallet", walletRoutes);
 app.use("/rates", ratesRoutes);
 app.use("/transactions", transactionsRoutes);
+app.use("/chat", chatRoutes);
 
 // Documentación Swagger.
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));

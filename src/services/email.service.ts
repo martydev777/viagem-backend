@@ -1,6 +1,3 @@
-import { SendEmailCommand } from "@aws-sdk/client-ses";
-import sesClient from "../config/ses";
-
 interface EmailData {
   to: string;
   subject: string;
@@ -10,53 +7,54 @@ interface EmailData {
 export async function sendEmail(
   data: EmailData
 ): Promise<boolean> {
-  try {
-    const fromEmail = process.env.SES_FROM_EMAIL;
+  const url = process.env.EMAIL_FUNCTION_URL;
+  const secret = process.env.EMAIL_FUNCTION_SECRET;
 
-    if (!fromEmail) {
-      console.warn(
-        "[SES] No se configuró SES_FROM_EMAIL"
+  if (!url || !secret) {
+    console.warn(
+      "[Emails] Falta configurar la función de emails"
+    );
+
+    return false;
+  }
+
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${secret}`,
+      },
+
+      body: JSON.stringify({
+        to: data.to,
+        subject: data.subject,
+        text: data.text,
+      }),
+
+      signal: AbortSignal.timeout(10000),
+      redirect: "error",
+    });
+
+    if (response.status !== 200) {
+      console.error(
+        "[Emails] La función respondió:",
+        response.status
       );
 
       return false;
     }
 
-    const command = new SendEmailCommand({
-      Source: fromEmail,
-
-      Destination: {
-        ToAddresses: [data.to],
-      },
-
-      Message: {
-        Subject: {
-          Data: data.subject,
-          Charset: "UTF-8",
-        },
-
-        Body: {
-          Text: {
-            Data: data.text,
-            Charset: "UTF-8",
-          },
-        },
-      },
-    });
-
-    const result = await sesClient.send(command, {
-      abortSignal: AbortSignal.timeout(10000),
-    });
-
     console.log(
-      "[SES] Correo aceptado:",
-      result.MessageId
+      "[Emails] Correo aceptado correctamente"
     );
 
     return true;
 
   } catch (error) {
     console.error(
-      "[SES] No se pudo enviar el correo:",
+      "[Emails] No se pudo llamar a la función:",
       error instanceof Error
         ? error.name
         : "Error desconocido"
