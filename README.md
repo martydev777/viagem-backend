@@ -72,6 +72,10 @@ JWT_EXPIRES_IN=1h
 EMAIL_FUNCTION_URL=https://viagem-frontend.vercel.app/api/send-email
 EMAIL_FUNCTION_SECRET=
 EMAIL_NOTIFICATIONS_ENABLED=false
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.5-flash-lite
+OPENROUTER_API_KEY=
+OPENROUTER_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
 ```
 
 | Variable | Descripción |
@@ -83,6 +87,10 @@ EMAIL_NOTIFICATIONS_ENABLED=false
 | EMAIL_FUNCTION_URL | URL de la Vercel Function de correo. |
 | EMAIL_FUNCTION_SECRET | Clave compartida entre Railway y Vercel. |
 | EMAIL_NOTIFICATIONS_ENABLED | Habilita las notificaciones cuando vale `true`. |
+| GEMINI_API_KEY | Clave de Gemini, el proveedor principal del asistente. |
+| GEMINI_MODEL | Modelo de Gemini. Es opcional. |
+| OPENROUTER_API_KEY | Clave de OpenRouter, el proveedor de respaldo del asistente. |
+| OPENROUTER_MODEL | Modelo de OpenRouter. Es opcional. |
 
 Las credenciales y claves secretas no deben compartirse
 públicamente ni subirse al repositorio.
@@ -417,6 +425,44 @@ exclusivamente en el entorno de servidor de Vercel. El remitente debe estar
 verificado en SES. El depósito de bienvenida se registra en el historial,
 pero no forma parte de las notificaciones de este módulo.
 
+### Asistente
+
+`POST /chat` responde dudas sobre el uso de Viagem. No accede
+a la base de datos ni a los datos del usuario, y no guarda
+la conversación.
+
+Cada pregunta sigue estos pasos:
+
+1. Se valida el token y el límite de 20 preguntas por minuto por usuario.
+2. Un filtro sin IA descarta lo claramente ajeno y los intentos de engaño
+   más comunes. Ante la duda, la pregunta pasa.
+3. Se consulta a Gemini con el *system prompt* y los últimos 6 mensajes.
+4. Si Gemini falla, se consulta a OpenRouter. Si también falla, se responde
+   HTTP 503.
+
+Modelo: la consigna pide `gemini-2.5-flash`, pero Google lo retiró el
+1/12/2026. Se usa `gemini-3.5-flash-lite`, el
+[reemplazo que indica Google](https://aistudio.google.com/docs/deprecations).
+
+Protecciones contra *prompt injection*:
+
+- Las instrucciones viajan separadas de los mensajes del usuario.
+- Del historial, que envía el cliente, se descartan los roles inválidos y
+  los intentos de engaño, y se recortan los textos largos.
+- Si la respuesta copia alguna regla interna, se reemplaza por el mensaje fijo.
+- El asistente solo genera texto: no puede leer datos ni hacer operaciones.
+
+El límite de preguntas se guarda en memoria: se reinicia con el servidor
+y no se comparte entre instancias.
+
+Componentes:
+
+- `src/config/assistant.ts`: *system prompt*, textos fijos y límites.
+- `src/utils/chatFilter.ts`: filtro previo.
+- `src/services/ai.service.ts`: llamadas a Gemini y OpenRouter.
+- `src/services/chat.service.ts`: historial y control de la respuesta.
+- `src/middlewares/chatLimit.middleware.ts`: límite por usuario.
+
 ## API REST
 
 ### Endpoints disponibles
@@ -434,6 +480,7 @@ pero no forma parte de las notificaciones de este módulo.
 | POST | /transactions | Confirmar una conversión. | JWT |
 | GET | /transactions | Consultar historial. | JWT |
 | POST | /transactions/transfer | Transferir fondos. | JWT |
+| POST | /chat | Preguntarle al asistente. | JWT |
 
 ### Health Check
 
