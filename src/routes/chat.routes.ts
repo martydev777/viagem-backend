@@ -11,7 +11,7 @@ const router = Router();
  *   post:
  *     tags: [Chat]
  *     summary: Preguntarle al asistente de Viagem
- *     description: Responde dudas sobre el uso de la app. No accede a los datos del usuario ni guarda la conversación.
+ *     description: Viagi responde dudas sobre la app y sobre la cuenta del usuario del token (saldos, últimos movimientos y tasas, solo lectura). No hace operaciones ni guarda la conversación.
  *     security:
  *       - bearerAuth: []
  *     requestBody:
