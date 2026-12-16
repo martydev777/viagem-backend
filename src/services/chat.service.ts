@@ -5,9 +5,11 @@ import {
   MAX_HISTORY_TEXT_LENGTH,
   OUT_OF_SCOPE_MARK,
   OUT_OF_SCOPE_REPLY,
+  SYSTEM_PROMPT,
 } from "../config/assistant";
 import { isClearlyForeign, isInjectionAttempt, normalizeText } from "../utils/chatFilter";
 import { askAi, ChatMessage } from "./ai.service";
+import { buildUserContext } from "./userContext.service";
 
 export interface ChatReply {
   reply: string;
@@ -51,13 +53,17 @@ function leaksRules(reply: string): boolean {
 
 // ==================== RESPONDER ====================
 
-export async function getChatReply(message: string, history: unknown): Promise<ChatReply> {
+export async function getChatReply(message: string, history: unknown, userId: string): Promise<ChatReply> {
   if (isInjectionAttempt(message) || isClearlyForeign(message)) return OUT_OF_SCOPE;  // no gasta tokens
 
-  const answer = await askAi([...cleanHistory(history), { role: "user", text: message }]);
+  const userContext = await buildUserContext(userId);
+  const answer = await askAi(
+    [...cleanHistory(history), { role: "user", text: message }],
+    `${SYSTEM_PROMPT}\n\n${userContext}`
+  );
 
   if (answer.blocked || answer.text.includes(OUT_OF_SCOPE_MARK) || leaksRules(answer.text)) {
     return OUT_OF_SCOPE;
   }
-  return { reply: answer.text, outOfScope: false };
+  return { reply: answer.text.replace(/\*\*/g, ""), outOfScope: false };
 }

@@ -14,7 +14,7 @@ export interface AiAnswer {
 // ==================== CONFIGURACIÓN ====================
 
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
-const DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
+const DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3.5-lightning:free";
 
 const GEMINI_TIMEOUT_MS = 8000;                        // si Gemini tarda más, se usa el respaldo
 const OPENROUTER_TIMEOUT_MS = 12000;
@@ -49,7 +49,7 @@ function dropUnfinishedSentence(text: string): string {
 
 // ==================== PROVEEDOR PRINCIPAL: GEMINI ====================
 
-async function askGemini(messages: ChatMessage[]): Promise<AiAnswer> {
+async function askGemini(messages: ChatMessage[], systemPrompt: string): Promise<AiAnswer> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Falta configurar GEMINI_API_KEY");
 
@@ -60,7 +60,7 @@ async function askGemini(messages: ChatMessage[]): Promise<AiAnswer> {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },      // las reglas van separadas del usuario
+        systemInstruction: { parts: [{ text: systemPrompt }] },      // las reglas van separadas del usuario
         contents: messages.map(({ role, text }) => ({
           role: role === "assistant" ? "model" : "user",              // Gemini llama "model" al asistente
           parts: [{ text }],
@@ -92,7 +92,7 @@ async function askGemini(messages: ChatMessage[]): Promise<AiAnswer> {
 
 // ==================== RESPALDO: OPENROUTER ====================
 
-async function askOpenRouter(messages: ChatMessage[]): Promise<AiAnswer> {
+async function askOpenRouter(messages: ChatMessage[], systemPrompt: string): Promise<AiAnswer> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) throw new Error("Falta configurar OPENROUTER_API_KEY");
 
@@ -102,7 +102,7 @@ async function askOpenRouter(messages: ChatMessage[]): Promise<AiAnswer> {
     body: JSON.stringify({
       model: process.env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_MODEL,
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: systemPrompt },
         ...messages.map(({ role, text }) => ({ role, content: text })),
       ],
       max_tokens: MAX_OUTPUT_TOKENS,
@@ -124,15 +124,15 @@ async function askOpenRouter(messages: ChatMessage[]): Promise<AiAnswer> {
 
 // ==================== PEDIR LA RESPUESTA (EN ORDEN) ====================
 
-export async function askAi(messages: ChatMessage[]): Promise<AiAnswer> {
+export async function askAi(messages: ChatMessage[], systemPrompt: string = SYSTEM_PROMPT): Promise<AiAnswer> {
   try {
-    return await askGemini(messages);
+    return await askGemini(messages, systemPrompt);
   } catch (geminiError) {
     console.error("Falló Gemini, se usa OpenRouter:", geminiError);
   }
 
   try {
-    return await askOpenRouter(messages);
+    return await askOpenRouter(messages, systemPrompt);
   } catch (openRouterError) {
     console.error("Falló OpenRouter:", openRouterError);
     throw new Error("AI_UNAVAILABLE");
