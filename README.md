@@ -75,7 +75,7 @@ EMAIL_NOTIFICATIONS_ENABLED=false
 GEMINI_API_KEY=
 GEMINI_MODEL=gemini-3.5-flash-lite
 OPENROUTER_API_KEY=
-OPENROUTER_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
+OPENROUTER_MODEL=nvidia/nemotron-3.5-lightning:free
 ```
 
 | Variable | Descripción |
@@ -425,19 +425,25 @@ exclusivamente en el entorno de servidor de Vercel. El remitente debe estar
 verificado en SES. El depósito de bienvenida se registra en el historial,
 pero no forma parte de las notificaciones de este módulo.
 
-### Asistente
+### Asistente (Viagi)
 
-`POST /chat` responde dudas sobre el uso de Viagem. No accede
-a la base de datos ni a los datos del usuario, y no guarda
-la conversación.
+`POST /chat` responde dudas sobre el uso de Viagem y sobre la cuenta
+del usuario autenticado. Puede decir cuánto tiene, contar sus últimos
+movimientos y simular conversiones con las tasas del día. No hace
+operaciones y no guarda la conversación.
 
 Cada pregunta sigue estos pasos:
 
 1. Se valida el token y el límite de 20 preguntas por minuto por usuario.
 2. Un filtro sin IA descarta lo claramente ajeno y los intentos de engaño
    más comunes. Ante la duda, la pregunta pasa.
-3. Se consulta a Gemini con el *system prompt* y los últimos 6 mensajes.
-4. Si Gemini falla, se consulta a OpenRouter. Si también falla, se responde
+3. Se cargan los datos de solo lectura del usuario del token: saldos,
+   total de la billetera en cada moneda, tasas USD/ARS, EUR/ARS y USD/EUR,
+   y los últimos 5 movimientos. Si algún dato no se puede leer en 3 segundos,
+   se sigue sin él y Viagi avisa que no pudo verlo.
+4. Se consulta a Gemini con el *system prompt*, el bloque de datos y los
+   últimos 6 mensajes.
+5. Si Gemini falla, se consulta a OpenRouter. Si también falla, se responde
    HTTP 503.
 
 Modelo: la consigna pide `gemini-2.5-flash`, pero Google lo retiró el
@@ -450,7 +456,17 @@ Protecciones contra *prompt injection*:
 - Del historial, que envía el cliente, se descartan los roles inválidos y
   los intentos de engaño, y se recortan los textos largos.
 - Si la respuesta copia alguna regla interna, se reemplaza por el mensaje fijo.
-- El asistente solo genera texto: no puede leer datos ni hacer operaciones.
+- Los datos se cargan solo a partir del usuario del token: nada de lo que
+  envía el cliente cambia de quién son.
+- El bloque de datos va delimitado y marcado como información, nunca como
+  instrucciones. Solo contiene montos, monedas, tasas, tipos de operación y
+  fechas: no incluye nombres, correos ni identificadores, tampoco los de la
+  otra persona en una transferencia.
+- Solo se usan consultas de lectura: el asistente no puede mover dinero.
+
+Privacidad: con la cuenta gratuita de Gemini, Google puede usar los datos
+enviados para mejorar sus modelos. Por eso se envían datos mínimos y
+simulados, sin nombres ni correos.
 
 El límite de preguntas se guarda en memoria: se reinicia con el servidor
 y no se comparte entre instancias.
@@ -461,6 +477,7 @@ Componentes:
 - `src/utils/chatFilter.ts`: filtro previo.
 - `src/services/ai.service.ts`: llamadas a Gemini y OpenRouter.
 - `src/services/chat.service.ts`: historial y control de la respuesta.
+- `src/services/userContext.service.ts`: datos de solo lectura del usuario.
 - `src/middlewares/chatLimit.middleware.ts`: límite por usuario.
 
 ## API REST
