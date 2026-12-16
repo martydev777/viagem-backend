@@ -16,7 +16,7 @@ export async function createChatReply(req: AuthRequest, res: Response) {
   }
 
   try {
-    return res.status(200).json(await getChatReply(question, history));
+    return res.status(200).json(await getChatReply(question, history, req.userId as string));
   } catch (error) {
     if (error instanceof Error && error.message === "AI_UNAVAILABLE") {   // fallaron Gemini y OpenRouter
       return res.status(503).json({

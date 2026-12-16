@@ -14,6 +14,10 @@ const VALID_QUESTIONS = [
   "¿Qué moneda se usa en Italia?",
   "¿Y después qué hago?",
   "Hola",
+  "¿Cuánto tengo?",
+  "¿Cuáles fueron mis últimos movimientos?",
+  "¿Cuánto son 50 euros en pesos?",
+  "¿Cuánto tengo en total si lo paso todo a euros?",
 ];
 
 describe("Filtro previo", () => {
